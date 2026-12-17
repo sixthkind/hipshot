@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Mia</string>
+	<string>HipShot</string>
 	<key>CFBundleExecutable</key>
-	<string>Mia</string>
+	<string>HipShot</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>app.tapfun.mia</string>
+	<string>com.sixthkind.hipshot</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Mia</string>
+	<string>HipShot</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -41,7 +41,7 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Ask Mia About Selection</string>
+				<string>Ask HipShot About Selection</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>askWithSelection</string>
