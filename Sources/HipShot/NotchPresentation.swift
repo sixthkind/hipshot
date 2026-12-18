@@ -29,6 +29,9 @@ enum PanelStyle: String, CaseIterable, Identifiable {
 struct NotchAnchor {
     /// The camera housing (or its stand-in): top edge flush with the screen top.
     var rect: CGRect
+    /// True for a real camera housing; false for the stand-in used on screens
+    /// without a notch.
+    var isPhysical = true
     /// Height of the band at the panel's top, level with the camera: no chat
     /// content draws there, only the header pills beside the notch. At least
     /// 30pt so a pill fits even under a notchless screen's ~24pt menu bar.
@@ -62,7 +65,7 @@ struct NotchAnchor {
             y: frame.maxY - menuBar,
             width: standInWidth,
             height: menuBar
-        ))
+        ), isPhysical: false)
     }
 }
 
@@ -120,11 +123,17 @@ extension NotchOutline {
     /// One animation frame's outline: a body of `frame.size` hanging from the
     /// top edge, centered on `midX`. Its shoulders and corners morph from the
     /// notch's (`frame.shape` 0) to the open panel's (1).
-    static func island(midX: CGFloat, frame: IslandMotion.Frame, notchHeight: CGFloat) -> CGPath {
+    ///
+    /// `leftExtra` widens the body to the left with its right edge unchanged:
+    /// the closed state that keeps the activity extension beside the notch.
+    static func island(midX: CGFloat, frame: IslandMotion.Frame, notchHeight: CGFloat, leftExtra: CGFloat = 0) -> CGPath {
         let t = frame.shape
         let closedRadius = min(10, notchHeight / 3)
         return path(
-            body: CGRect(x: midX - frame.size.width / 2, y: 0, width: frame.size.width, height: frame.size.height),
+            body: CGRect(
+                x: midX - frame.size.width / 2 - leftExtra, y: 0,
+                width: frame.size.width + leftExtra, height: frame.size.height
+            ),
             shoulder: 4 + (shoulder - 4) * t,
             radius: closedRadius + (bottomRadius - closedRadius) * t
         )
