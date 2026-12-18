@@ -25,6 +25,11 @@ struct ChatView: View {
     /// Reports the natural content height while the chat is empty, so the panel
     /// can shrink to just chrome + input.
     var onCompactHeightChange: (CGFloat) -> Void = { _ in }
+    /// Notch style, once the chat has messages: the content height the chat
+    /// wants (transcript + composer), so the panel can grow with the reply
+    /// instead of jumping to full height. `nil` means "fill the maximum" — the
+    /// large editor is open and needs the room.
+    var onFitHeightChange: (CGFloat?) -> Void = { _ in }
 
     @State private var composerModel = ComposerModel()
     @State private var draftEditorShown = false
@@ -78,6 +83,10 @@ struct ChatView: View {
     /// Measured row heights shared with the viewport tracker. A class on
     /// purpose: preference merges write it without re-evaluating any body.
     @State private var layoutBox = TranscriptLayoutBox()
+    /// Latest measured transcript and composer heights, for the notch style's
+    /// grow-with-content sizing. A class on purpose, like `layoutBox`: a
+    /// measurement lands on every streamed line and must not re-evaluate body.
+    @State private var fitBox = FitBox()
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -153,6 +162,7 @@ struct ChatView: View {
             if store.messages.isEmpty, shown {
                 onCompactHeightChange(440)
             }
+            reportFit()
         }
         // Lives on the root, not in transcriptZone: restoring into an EMPTY panel
         // builds that subtree fresh, and .onChange never fires on first appearance.
@@ -177,6 +187,17 @@ struct ChatView: View {
     @ViewBuilder
     private var dragStrip: some View {
         if !notchStyle { WindowDragStrip() }
+    }
+
+    /// Tells the panel how tall the chat wants to be (notch style, with
+    /// messages). The large editor fills the maximum, so it asks for `nil`.
+    private func reportFit() {
+        guard notchStyle, !store.messages.isEmpty else { return }
+        if draftEditorShown {
+            onFitHeightChange(nil)
+        } else if fitBox.transcript > 0, fitBox.composer > 0 {
+            onFitHeightChange(fitBox.transcript + fitBox.composer)
+        }
     }
 
     private var mainContent: some View {
@@ -228,6 +249,15 @@ struct ChatView: View {
                 onFocusRequest: { state.focusBump += 1 },
                 onClose: onClose
             )
+            .background(
+                GeometryReader { geometry in
+                    Color.clear.preference(key: ComposerHeightKey.self, value: geometry.size.height)
+                }
+            )
+            .onPreferenceChange(ComposerHeightKey.self) { height in
+                fitBox.composer = height
+                reportFit()
+            }
         }
         // Scoped to the loading flag alone: nothing else this subtree renders
         // (message ticks, pill hovers) inherits this animation.
@@ -603,6 +633,19 @@ struct ChatView: View {
                     // padding, and the last row already ends in the footer's
                     // slot and the scroll anchor's row gap.
                     .padding(.bottom, 0)
+                    // The rows' full natural height, paddings included, for
+                    // the notch style to size the panel to its content.
+                    .background(
+                        GeometryReader { geometry in
+                            Color.clear.preference(
+                                key: TranscriptContentHeightKey.self, value: geometry.size.height
+                            )
+                        }
+                    )
+                    .onPreferenceChange(TranscriptContentHeightKey.self) { height in
+                        fitBox.transcript = height
+                        reportFit()
+                    }
                     // 5d: the restore reveal. Opacity/offset on the group only —
                     // it cannot change any row's metrics, so nothing re-measures.
                     .opacity(transcriptRevealed ? 1 : 0)
@@ -1156,6 +1199,26 @@ private struct ContentHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
     }
+}
+
+private struct TranscriptContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct ComposerHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// The notch style's measured content heights (see `ChatView.fitBox`).
+final class FitBox {
+    var transcript: CGFloat = 0
+    var composer: CGFloat = 0
 }
 
 private struct TranscriptWidthKey: PreferenceKey {

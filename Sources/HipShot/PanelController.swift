@@ -29,6 +29,23 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// Notch style: where the panel is attached while shown that way; nil in
     /// the floating style. Set by `show()`, read by hide and the resize hooks.
     private var notchAnchor: NotchAnchor?
+    /// Notch style: the content height the chat last asked for, so a reopen
+    /// starts at that size. Cleared when the chat empties.
+    private var notchFitHeight: CGFloat?
+    /// The newest request (nil = fill the maximum), applied on the next turn
+    /// of the run loop; `fitScheduled` coalesces a burst of them.
+    private var fitWanted: CGFloat?
+    private var fitScheduled = false
+    /// True while the island's open/close spring plays: a resize now would
+    /// fight the keyframes, so it waits for the end.
+    private var islandAnimating = false
+    /// The next fit comes from a history restore: use the slower curve.
+    private var fitIsRestore = false
+    /// AppKit reports the end of an ANIMATED setFrame as a live resize, which
+    /// `windowDidEndLiveResize` would take for the user dragging an edge and
+    /// save as their preferred size. Resizes the controller starts itself set
+    /// this horizon, and that callback ignores everything before it.
+    private var programmaticResizeUntil = Date.distantPast
     /// The style the panel was last shown in, to notice a Settings change.
     private var shownStyle: PanelStyle?
     /// The chat's hosting view. The panel's content view is a container
@@ -56,6 +73,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// the window needs no correction; the floor stops a degenerate report.
     private static let notchCompactEstimate: CGFloat = 71
     private static let notchCompactMinHeight: CGFloat = 48
+    /// Notch style, with messages: the least the panel shrinks to while it
+    /// fits its content (the floating style's 320pt minimum would stop a short
+    /// chat from staying short).
+    private static let notchFitMinHeight: CGFloat = 100
     private static let expandedMinHeight: CGFloat = 320
     private static let defaultExpandedHeight: CGFloat = 440
     private static let defaultWidth: CGFloat = 580
@@ -87,7 +108,9 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var minContentSize: NSSize {
         NSSize(
             width: Self.minWidth,
-            height: chatStore.messages.isEmpty ? compactFloor : Self.expandedMinHeight
+            height: chatStore.messages.isEmpty
+                ? compactFloor
+                : (notchAnchor == nil ? Self.expandedMinHeight : Self.notchFitMinHeight)
         )
     }
 
@@ -151,7 +174,8 @@ final class PanelController: NSObject, NSWindowDelegate {
                 providerStore: providerStore,
                 shortcutStore: shortcutStore,
                 onClose: { [weak self] in self?.dismiss() },
-                onCompactHeightChange: { [weak self] height in self?.compactHeightChanged(height) }
+                onCompactHeightChange: { [weak self] height in self?.compactHeightChanged(height) },
+                onFitHeightChange: { [weak self] wanted in self?.fitHeightChanged(wanted) }
             )
         )
         // CRITICAL for typing latency: with the default sizingOptions, every
@@ -349,7 +373,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
         let content = chatStore.messages.isEmpty
             ? compactContentHeight
-            : expandedHeight
+            : min(notchFitHeight ?? expandedHeight, expandedHeight)
         let margin = Self.notchMargin
         let size = panel.frameRect(forContentRect: NSRect(
             x: 0, y: 0,
@@ -469,7 +493,15 @@ final class PanelController: NSObject, NSWindowDelegate {
         fade.timingFunction = CAMediaTimingFunction(name: opening ? .easeOut : .easeIn)
 
         CATransaction.begin()
-        CATransaction.setCompletionBlock { MainActor.assumeIsolated(completion) }
+        islandAnimating = true
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                self?.islandAnimating = false
+                completion()
+                // A size the chat asked for while the spring played.
+                self?.applyFit()
+            }
+        }
         islandLayer.add(keyframes(islandPaths), forKey: "island")
         mask.add(keyframes(maskPaths), forKey: "island")
         hostLayer.add(fade, forKey: "islandFade")
@@ -633,6 +665,12 @@ final class PanelController: NSObject, NSWindowDelegate {
             // — 0.32s there would read as lag, not choreography.
             let restoring = chatStore.restoreTick != lastRestoreTick
             lastRestoreTick = chatStore.restoreTick
+            if notchAnchor != nil {
+                // Notch style grows with the content (fitHeightChanged), from
+                // the compact size it is at now — no jump to full height.
+                fitIsRestore = restoring
+                return
+            }
             setContentHeight(
                 expandedHeight,
                 // Reduce Motion: height snaps to final, the transcript still fades.
@@ -645,6 +683,48 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         // When emptied (new chat), ChatView reports the compact height on next layout.
         // The minimum switches implicitly — windowWillResize reads emptiness live.
+        if empty { notchFitHeight = nil }
+    }
+
+    // MARK: Notch style: grow with the content
+
+    /// ChatView's request for a content height (nil = fill the maximum).
+    /// Applied on the next turn of the run loop, never from inside the layout
+    /// pass that reported it, and coalesced: streaming reports one per line.
+    private func fitHeightChanged(_ wanted: CGFloat?) {
+        guard notchAnchor != nil, !chatStore.messages.isEmpty else { return }
+        fitWanted = wanted
+        guard !fitScheduled else { return }
+        fitScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.fitScheduled = false
+                self?.applyFit()
+            }
+        }
+    }
+
+    /// Sizes the notch panel to its content, between a small floor and the
+    /// remembered maximum (`expandedHeight`): it stretches down from the notch
+    /// as a reply streams in and stops at the maximum.
+    private func applyFit() {
+        guard notchAnchor != nil, !chatStore.messages.isEmpty else { return }
+        let maximum = expandedHeight
+        let target = min(max(fitWanted ?? maximum, Self.notchFitMinHeight), maximum)
+        notchFitHeight = target
+        guard panel.isVisible, !isHiding, !islandAnimating else { return }
+        let current = panel.contentRect(forFrameRect: panel.frame).height - notchExtraHeight
+        guard abs(current - target) > 2 else { return }
+        let restoring = fitIsRestore
+        fitIsRestore = false
+        setContentHeight(
+            target,
+            animated: !reduceMotion,
+            duration: restoring ? 0.32 : 0.12,
+            timing: restoring
+                ? CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+                : CAMediaTimingFunction(name: .easeOut)
+        )
     }
 
     private func compactHeightChanged(_ height: CGFloat) {
@@ -671,6 +751,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         newContent.size.height = contentHeight
         let newFrame = panel.frameRect(forContentRect: newContent)
         if animated {
+            programmaticResizeUntil = Date().addingTimeInterval(duration + 0.35)
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = duration
                 context.timingFunction = timing
@@ -733,6 +814,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
+        // Only a user's drag chooses a size (see programmaticResizeUntil).
+        guard Date() >= programmaticResizeUntil else { return }
         let content = panel.contentRect(forFrameRect: panel.frame)
         // Width persists from either state; the height only means something when
         // there are messages (the compact height is content-driven, not chosen).
