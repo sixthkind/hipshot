@@ -6,7 +6,7 @@
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-blue)
 ![Latest release](https://img.shields.io/github/v/release/imdlan/mia-desktop)
 
-**HipShot** — *Mac + intelligent assistant* — is a mini AI chat app for quick, small (and usually temporary) chats — the kind that don't need a frontier model, so it pairs nicely with lighter, locally-run ones.
+**HipShot** is a mini AI chat app for quick, small (and usually temporary) chats — the kind that don't need a frontier model, so it pairs nicely with lighter, locally-run ones.
 
 Press a global hotkey (default **⌥Space**) and a floating chat panel appears with the input already focused. Pin it if you want to keep the messages as a reference for your other work.
 
@@ -40,7 +40,7 @@ Requires **macOS 14 or later**. The liquid-glass backdrop needs macOS 26; older 
 
 ### Upgrading from Omni
 
-HipShot is the renamed Omni (which was previously renamed from Mia). On first launch it migrates everything automatically — providers, API keys, conversations, personas, slash commands, settings, and your global hotkey. Nothing is deleted: the old `Omni` data directory is moved to `HipShot`, or—if both already exist—missing conversations and secrets are merged into `HipShot` without overwriting existing data, leaving `Omni` in place. Because the bundle identifier changed, macOS asks you to **re-grant Accessibility access once** (Settings › Chat) if you use the selection button or the Services item.
+HipShot is the renamed Mia (which was previously renamed from PopChat). On first launch it migrates everything automatically — providers, API keys, conversations, personas, slash commands, settings, and your global hotkey. Nothing is deleted: the old `Omni` data directory is moved to `HipShot`, or—if both already exist—missing conversations and secrets are merged into `HipShot` without overwriting existing data, leaving `Mia` or `PopChat` in place. Because the bundle identifier changed, macOS asks you to **re-grant Accessibility access once** (Settings › Chat) if you use the selection button or the Services item.
 
 ## Build from source
 

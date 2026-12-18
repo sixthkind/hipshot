@@ -330,20 +330,64 @@ struct PanelGlassBackground: View {
     }
 }
 
+/// Blur behind the floating header pills, matching the frosted backdrop of the
+/// model/history popovers. `.withinWindow` is the important part: it samples
+/// and blurs the transcript scrolling underneath the pill, not just whatever is
+/// behind the whole panel window. Hit-testing returns nil so clicks still reach
+/// the buttons sitting on top.
+struct PillBlurBackground: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .popover
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = PassthroughVisualEffectView()
+        view.material = material
+        view.blendingMode = .withinWindow
+        view.state = .active
+        view.isEmphasized = false
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = material
+    }
+}
+
+private final class PassthroughVisualEffectView: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// Header chrome pills: capsule, hairline stroke, brighter on hover, brighter
-/// still while the control it opens is showing (7c's pressed state).
+/// still while the control it opens is showing (7c's pressed state). The
+/// backdrop is a popover-strength within-window blur plus a near-opaque tint so
+/// scrolled transcript text cannot clutter the header; Reduce Transparency
+/// falls back to a solid fill.
 struct PillBackground: ViewModifier {
     var hovered = false
     var pressed = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        let fill: Color = scheme == .dark
-            ? Color.white.opacity(pressed ? 0.18 : hovered ? 0.12 : 0.08)
-            : Color.white.opacity(pressed ? 0.85 : hovered ? 0.7 : 0.55)
-        let stroke: Color = scheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.06)
+        let dark = scheme == .dark
+        let solidFill: Color = dark ? Theme.color("#2C2C2E") : Theme.color("#F5F5F7")
+        let tint: Color = dark
+            ? Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
+                .opacity(pressed ? 0.92 : hovered ? 0.88 : 0.84)
+            : Color(red: 250 / 255, green: 250 / 255, blue: 252 / 255)
+                .opacity(pressed ? 0.95 : hovered ? 0.92 : 0.88)
+        let stroke: Color = dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
         content
-            .background(fill, in: Capsule())
+            .background {
+                ZStack {
+                    if reduceTransparency {
+                        solidFill
+                    } else {
+                        PillBlurBackground(material: .popover)
+                        tint
+                    }
+                }
+                .clipShape(Capsule())
+            }
             .overlay(Capsule().strokeBorder(stroke, lineWidth: 0.5))
     }
 }
