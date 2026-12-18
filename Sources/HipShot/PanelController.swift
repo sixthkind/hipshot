@@ -39,6 +39,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// True while the island's open/close spring plays: a resize now would
     /// fight the keyframes, so it waits for the end.
     private var islandAnimating = false
+    /// The small extension left of the notch that says a reply is still being
+    /// made while the notch panel is closed.
+    private let activity = NotchActivityIndicator()
+    /// The open animation starts from the notch plus the extension.
+    private var openFromExtension = false
     /// The next fit comes from a history restore: use the slower curve.
     private var fitIsRestore = false
     /// AppKit reports the end of an ANIMATED setFrame as a live resize, which
@@ -142,12 +147,20 @@ final class PanelController: NSObject, NSWindowDelegate {
             .sink { [weak self] empty in self?.emptinessChanged(empty) }
             .store(in: &cancellables)
 
+        // A reply starting or ending decides whether the extension shows.
+        chatStore.$isStreaming
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateActivity() } }
+            .store(in: &cancellables)
+
         // A Panel style change while the panel is up closes it; the next open
         // uses the new style.
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.updateActivity()
                     guard let self, let shown = self.shownStyle, shown != PanelStyle.current,
                           self.panel.isVisible else { return }
                     self.hide()
@@ -158,6 +171,8 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private lazy var panel: FloatingPanel = {
         let panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: expandedHeight))
+        // Not part of any desktop: a desktop swipe must not leave it behind.
+        OverlaySpace.shared?.add(panel)
         // Minimum size is enforced in windowWillResize, NOT via contentMinSize:
         // NSHostingView (even with sizingOptions = []) clears the window's
         // min/max constraints to zero during layout, so contentMinSize writes
@@ -277,6 +292,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     // Motion.
     func show() {
         isHiding = false
+        // The panel is back: the extension has nothing left to say. Opening
+        // grows from its shape rather than from the bare notch.
+        openFromExtension = activity.isShown
+        activity.hide(animated: false)
         panel.contentView?.layer?.removeAllAnimations()
         panel.contentView?.layer?.mask = nil
         resetIslandLayers()
@@ -349,6 +368,18 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     // MARK: - Notch style
 
+    /// Shows the extension while the notch panel is closed and a reply is
+    /// still streaming; draws it back into the notch otherwise.
+    private func updateActivity() {
+        let wanted = notchAnchor != nil && shownStyle == .notch && PanelStyle.current == .notch
+            && !panel.isVisible && !isHiding && chatStore.isStreaming
+        if wanted, let anchor = notchAnchor {
+            activity.show(anchor: anchor)
+        } else {
+            activity.hide(animated: PanelStyle.current == .notch)
+        }
+    }
+
     /// Opens attached to the notch of the screen under the pointer: a black
     /// outline that springs from notch size to the full panel. Animates a mask
     /// on the content layer, never the window frame (see the note on show()).
@@ -405,20 +436,30 @@ final class PanelController: NSObject, NSWindowDelegate {
                 panel.animator().alphaValue = 1
             }
         } else {
-            animateIsland(anchor: anchor, opening: true) { [weak self] in self?.resetIslandLayers() }
+            animateIsland(anchor: anchor, opening: true, extended: openFromExtension) { [weak self] in
+                self?.resetIslandLayers()
+            }
         }
         state.focusBump += 1
     }
 
     /// Shrinks back into the notch, then orders out.
     private func hideIntoNotch(_ anchor: NotchAnchor) {
+        // Closed mid-reply: collapse into the notch plus the extension, with
+        // the indicator already in place when it lands.
+        let extended = anchor.isPhysical && chatStore.isStreaming
         let finish: () -> Void = { [weak self] in
             guard let self, self.isHiding else { return }
+            if extended, self.chatStore.isStreaming {
+                self.activity.show(anchor: anchor, animated: false)
+            }
             self.panel.orderOut(nil)
             self.panel.alphaValue = 1
             self.panel.contentView?.layer?.removeAllAnimations()
             self.resetIslandLayers()
             self.isHiding = false
+            // Closed mid-reply: leave the extension beside the notch.
+            self.updateActivity()
         }
         guard !reduceMotion else {
             NSAnimationContext.runAnimationGroup({ [weak self] context in
@@ -427,14 +468,14 @@ final class PanelController: NSObject, NSWindowDelegate {
             }, completionHandler: { MainActor.assumeIsolated(finish) })
             return
         }
-        animateIsland(anchor: anchor, opening: false, completion: finish)
+        animateIsland(anchor: anchor, opening: false, extended: extended, completion: finish)
     }
 
     /// Plays the island's spring between the notch and the open panel. The
     /// black island layer (in the container, free to swing into the margin)
     /// and the chat's clip mask follow the same frames; the chat fades in
     /// just after the island starts opening, and fades out first on closing.
-    private func animateIsland(anchor: NotchAnchor, opening: Bool, completion: @escaping () -> Void) {
+    private func animateIsland(anchor: NotchAnchor, opening: Bool, extended: Bool = false, completion: @escaping () -> Void) {
         guard let containerLayer = panel.contentView?.layer, let hostLayer = hostingView.layer else {
             completion()
             return
@@ -447,17 +488,24 @@ final class PanelController: NSObject, NSWindowDelegate {
             to: opening ? openBody : notchBody,
             opening: opening
         )
+        // The closed end keeps the activity extension to the notch's left.
+        let extensionWidth = extended ? NotchActivityIndicator.extensionWidth : 0
+        func extra(_ frame: IslandMotion.Frame) -> CGFloat { extensionWidth * (1 - min(1, max(0, frame.shape))) }
         // Island paths in container coordinates (top edge = island top).
         let islandTop = panel.contentView?.isFlipped == true ? island.minY : containerLayer.bounds.height - island.maxY
         let islandPaths: [CGPath] = motion.frames.map { frame in
             var shift = CGAffineTransform(translationX: 0, y: islandTop)
-            let path = NotchOutline.island(midX: island.midX, frame: frame, notchHeight: anchor.rect.height)
+            let path = NotchOutline.island(
+                midX: island.midX, frame: frame, notchHeight: anchor.rect.height, leftExtra: extra(frame)
+            )
             return orientedPath(path.copy(using: &shift) ?? path, in: containerLayer)
         }
         // The same outline in the chat's own coordinates, for its clip.
         let maskPaths: [CGPath] = motion.frames.map { frame in
             orientedPath(
-                NotchOutline.island(midX: island.width / 2, frame: frame, notchHeight: anchor.rect.height),
+                NotchOutline.island(
+                    midX: island.width / 2, frame: frame, notchHeight: anchor.rect.height, leftExtra: extra(frame)
+                ),
                 in: hostLayer
             )
         }

@@ -377,6 +377,7 @@ final class SelectionButtonController {
         panel.animationBehavior = .none
         panel.isReleasedWhenClosed = false
         panel.contentView = view
+        OverlaySpace.shared?.add(panel)
         self.panel = panel
         buttonView = view
     }
