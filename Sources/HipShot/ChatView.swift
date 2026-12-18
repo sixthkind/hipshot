@@ -1142,6 +1142,15 @@ private struct MessageRow: View, Equatable {
     /// Reveals the user bubble's timestamp while the pointer is over it —
     /// transient UI state, deliberately outside the Equatable gate.
     @State private var hovered = false
+    /// Reveals an assistant reply's footer (actions + stats) while the pointer
+    /// is over the reply. Same transient, outside-the-gate state as `hovered`.
+    @State private var replyHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Optional footer buttons (Settings › Chat › Reply Actions), off by
+    /// default. The context menu offers these actions regardless.
+    @AppStorage("replyShowFork") private var replyShowFork = false
+    @AppStorage("replyShowExport") private var replyShowExport = false
+    @AppStorage("replyShowEditPrompt") private var replyShowEditPrompt = false
 
     /// "2026-10-23 13:03:42" — fixed POSIX-pinned format: a logged timestamp
     /// must never re-spell itself with the device locale.
@@ -1289,18 +1298,22 @@ private struct MessageRow: View, Equatable {
                                     .contentShape(Rectangle())
                             }
                             .help("Copy the whole response")
-                            Button(action: onFork) {
-                                Label("Fork", systemImage: "arrow.triangle.branch")
-                                    .padding(.vertical, 2)
-                                    .contentShape(Rectangle())
+                            if replyShowFork {
+                                Button(action: onFork) {
+                                    Label("Fork", systemImage: "arrow.triangle.branch")
+                                        .padding(.vertical, 2)
+                                        .contentShape(Rectangle())
+                                }
+                                .help("Start a new conversation from this point")
                             }
-                            .help("Start a new conversation from this point")
-                            Button(action: onExport) {
-                                Label("Export", systemImage: "square.and.arrow.up")
-                                    .padding(.vertical, 2)
-                                    .contentShape(Rectangle())
+                            if replyShowExport {
+                                Button(action: onExport) {
+                                    Label("Export", systemImage: "square.and.arrow.up")
+                                        .padding(.vertical, 2)
+                                        .contentShape(Rectangle())
+                                }
+                                .help("Export this reply as Markdown…")
                             }
-                            .help("Export this reply as Markdown…")
                             if rerunnable {
                                 rerunButtons
                             }
@@ -1322,7 +1335,12 @@ private struct MessageRow: View, Equatable {
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .labelStyle(.titleAndIcon)
-                        .opacity(showCaret ? 0 : 1)
+                        // Hidden until the pointer is over the reply, and
+                        // always while streaming. Opacity only — the row keeps
+                        // its space, so hovering never reflows the transcript.
+                        .opacity(showCaret || !replyHovered ? 0 : 1)
+                        .allowsHitTesting(!showCaret && replyHovered)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: replyHovered)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     // The stall line: same anti-reflow trick as the footer —
@@ -1335,6 +1353,10 @@ private struct MessageRow: View, Equatable {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The whole reply (body + footer) is the hover area, so moving
+                // down onto the buttons keeps them shown.
+                .contentShape(Rectangle())
+                .onHover { replyHovered = $0 }
                 .contextMenu {
                     Button("Copy Message") {
                         NSPasteboard.general.clearContents()
@@ -1421,12 +1443,14 @@ private struct MessageRow: View, Equatable {
                 .contentShape(Rectangle())
         }
         .help("Ask again — switch the model in the pill first to retry with a different one")
-        Button(action: onEditPrompt) {
-            Label("Edit prompt", systemImage: "pencil")
-                .padding(.vertical, 2)
-                .contentShape(Rectangle())
+        if replyShowEditPrompt {
+            Button(action: onEditPrompt) {
+                Label("Edit prompt", systemImage: "pencil")
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+            }
+            .help("Put your last message back in the composer to edit and resend")
         }
-        .help("Put your last message back in the composer to edit and resend")
     }
 }
 
@@ -1516,10 +1540,15 @@ private struct ChatLoadingIndicator: View {
 /// The streaming row's stall line (Task A): visible only while the stream has
 /// text on screen but has gone quiet past the threshold (model thinking, a
 /// tool round, a stuck network). Same vocabulary as the waiting row — a
-/// pulsing accent dot driven by a repeatForever CA animation (the caret rule:
-/// no timer-driven body re-evaluations), plus an elapsed counter. Its caller
-/// keeps it permanently mounted and toggles it with opacity, so appearing
-/// never reflows the transcript.
+/// pulsing accent dot plus an elapsed counter. Its caller keeps it mounted
+/// under EVERY assistant row with text and toggles it with opacity, so
+/// appearing never reflows the transcript.
+///
+/// The pulse lives in `PulsingDot`, inserted only while `since != nil`. A
+/// repeatForever animation keeps ticking at display rate even at opacity 0,
+/// so pulsing unconditionally meant every finished reply on screen burned
+/// CPU forever while the panel was visible. The static dot has the same
+/// 7×7 footprint, so the swap never changes the row's height.
 private struct StallIndicator: View {
     /// When the stream went quiet; nil means "not stalled" — the caller still
     /// mounts the view, invisible, to hold the layout.
@@ -1527,15 +1556,16 @@ private struct StallIndicator: View {
     var status: String?
 
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
-    @State private var pulsing = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(Theme.color(accentHex))
-                .frame(width: 7, height: 7)
-                .opacity(pulsing ? 0.25 : 1)
+            if since != nil {
+                PulsingDot(color: Theme.color(accentHex))
+            } else {
+                Circle()
+                    .fill(Theme.color(accentHex))
+                    .frame(width: 7, height: 7)
+            }
             Text(status ?? "Working")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
@@ -1547,14 +1577,30 @@ private struct StallIndicator: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear {
-            // Reduce Motion: skip the pulse — the dot stays lit and the line
-            // still communicates "working".
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) {
-                pulsing = true
+    }
+}
+
+/// The stall line's pulsing dot. Its own view so the repeatForever animation
+/// exists only while it is mounted: removing it ends the pulse.
+private struct PulsingDot: View {
+    var color: Color
+
+    @State private var pulsing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 7, height: 7)
+            .opacity(pulsing ? 0.25 : 1)
+            .onAppear {
+                // Reduce Motion: skip the pulse — the dot stays lit and the
+                // line still communicates "working".
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) {
+                    pulsing = true
+                }
             }
-        }
     }
 }
 

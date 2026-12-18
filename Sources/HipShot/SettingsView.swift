@@ -53,6 +53,11 @@ struct SettingsView: View {
     /// show = on, send = off).
     @AppStorage("selectionButtonEnabled") private var selectionButtonEnabled = true
     @AppStorage("selectionSendImmediately") private var selectionSendImmediately = false
+    /// Optional reply-footer buttons, off by default (MessageRow reads the
+    /// same keys). The reply's context menu offers these actions regardless.
+    @AppStorage("replyShowFork") private var replyShowFork = false
+    @AppStorage("replyShowExport") private var replyShowExport = false
+    @AppStorage("replyShowEditPrompt") private var replyShowEditPrompt = false
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @AppStorage("customAccentColor") private var customAccentHex = ""
     @AppStorage("bubbleStyle") private var bubbleStyleRaw = BubbleStyle.accentTint.rawValue
@@ -1243,6 +1248,30 @@ struct SettingsView: View {
                             // (General measured 30px@2x); a plain-context switch
                             // defaults to regular (25pt tall) — mini matches.
                             .controlSize(.mini)
+                    }
+                }
+                chatSection("Reply Actions",
+                            footer: "Actions appear under a reply when you hover over it. Every action stays available from the reply's right-click menu.",
+                            footerHelp: "Copy and Retry are always shown. These add Fork (start a new chat from that reply), Export (save the reply as Markdown) and Edit prompt (put your last message back in the composer).") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        chatRow("Show Fork button") {
+                            Toggle("Show Fork button", isOn: $replyShowFork)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                        }
+                        chatRow("Show Export button") {
+                            Toggle("Show Export button", isOn: $replyShowExport)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                        }
+                        chatRow("Show Edit prompt button") {
+                            Toggle("Show Edit prompt button", isOn: $replyShowEditPrompt)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                        }
                     }
                 }
                 chatSection("Selection",

@@ -91,6 +91,9 @@ final class SelectionButtonController {
     private static let pollInterval: TimeInterval = 0.02
     private static let pollAttempts = 7
     private static let autoDismissInterval: TimeInterval = 6
+    /// Largest clipboard (all items and types together) the capture will
+    /// snapshot and restore. Above it the capture is skipped.
+    private static let snapshotByteCap = 4 << 20
 
     private let onInvoke: (String) -> Void
     private var globalMonitor: Any?
@@ -190,10 +193,21 @@ final class SelectionButtonController {
         let pasteboard = NSPasteboard.general
         let savedCount = pasteboard.changeCount
         var savedItems: [[NSPasteboard.PasteboardType: Data]] = []
+        var savedBytes = 0
         for item in pasteboard.pasteboardItems ?? [] {
             var snapshot: [NSPasteboard.PasteboardType: Data] = [:]
             for type in item.types {
-                if let data = item.data(forType: type) { snapshot[type] = data }
+                guard let data = item.data(forType: type) else { continue }
+                savedBytes += data.count
+                // A big clipboard (a screenshot, a copied file's image data)
+                // would be copied and rewritten on every text drag. Give up
+                // instead: no button this time, and the clipboard is untouched
+                // because ⌘C has not been posted yet.
+                guard savedBytes <= Self.snapshotByteCap else {
+                    isCapturing = false
+                    return
+                }
+                snapshot[type] = data
             }
             if !snapshot.isEmpty { savedItems.append(snapshot) }
         }
