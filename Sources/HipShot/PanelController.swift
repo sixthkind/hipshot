@@ -181,6 +181,20 @@ final class PanelController: NSObject, NSWindowDelegate {
         return panel
     }()
 
+    /// The window level the chat panel is at right now. Windows that must open
+    /// in front of it (Settings) match it: the notch style sits above the
+    /// floating style's level.
+    var windowLevel: NSWindow.Level {
+        notchAnchor == nil ? .floating : Self.notchLevel
+    }
+
+    /// Fired when the panel's level changes (a style switch), so a window that
+    /// has to stay in front of it can follow.
+    var onWindowLevelChange: ((NSWindow.Level) -> Void)?
+
+    /// Notch style's level: above the menu bar, so the island can sit over it.
+    static let notchLevel = NSWindow.Level.statusBar
+
     /// "Did anything actually appear on screen?" — the question `--smoke-firstrun`
     /// asks, and the one a new user is really asking when they double-click.
     var isPanelOnScreen: Bool { panel.isVisible }
@@ -322,7 +336,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         let anchor = NotchAnchor.anchor(on: screen)
         notchAnchor = anchor
         shownStyle = .notch
-        panel.level = .statusBar
+        panel.level = Self.notchLevel
+        onWindowLevelChange?(Self.notchLevel)
         panel.allowsAboveMenuBar = true
         // No system shadow on the island: AppKit derives it from the window's
         // contents and refreshes it lazily, so while the outline springs open
@@ -483,6 +498,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         state.notchInset = 0
         state.notchWidth = 0
         panel.level = .floating
+        onWindowLevelChange?(.floating)
         panel.allowsAboveMenuBar = false
         panel.hasShadow = true
         let content = chatStore.messages.isEmpty

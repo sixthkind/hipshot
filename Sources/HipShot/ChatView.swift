@@ -599,7 +599,10 @@ struct ChatView: View {
                     // find bar: changing it would shift every row (windowing).
                     .padding(.top, notchStyle ? 12 : 56)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                    // No extra bottom inset: the composer has its own top
+                    // padding, and the last row already ends in the footer's
+                    // slot and the scroll anchor's row gap.
+                    .padding(.bottom, 0)
                     // 5d: the restore reveal. Opacity/offset on the group only —
                     // it cannot change any row's metrics, so nothing re-measures.
                     .opacity(transcriptRevealed ? 1 : 0)
@@ -1430,15 +1433,22 @@ private struct MessageRow: View, Equatable {
                         .opacity(showCaret || !replyHovered ? 0 : 1)
                         .allowsHitTesting(!showCaret && replyHovered)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: replyHovered)
+                        // The stall line shares the footer's slot instead of
+                        // reserving a row of its own: the footer is hidden for
+                        // the whole of a streaming turn, which is the only time
+                        // a stall can show, so they never overlap. An overlay
+                        // adds no height — before this, every reply carried an
+                        // invisible extra line beneath it. Mounted whenever the
+                        // footer is (text on screen) and toggled by opacity
+                        // alone, so a stall appearing or clearing never
+                        // re-measures the transcript. After the opacity above,
+                        // so the footer's hover fade doesn't hide it.
+                        .overlay(alignment: .leading) {
+                            StallIndicator(since: stalledSince, status: stallStatus)
+                                .opacity(stalledSince == nil ? 0 : 1)
+                                .allowsHitTesting(false)
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    // The stall line: same anti-reflow trick as the footer —
-                    // mounted whenever the footer is (text on screen) and
-                    // toggled by opacity alone, so a stall appearing or
-                    // clearing never re-measures the transcript.
-                    if !message.text.isEmpty {
-                        StallIndicator(since: stalledSince, status: stallStatus)
-                            .opacity(stalledSince == nil ? 0 : 1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
