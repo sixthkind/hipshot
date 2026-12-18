@@ -29,9 +29,10 @@ enum PanelStyle: String, CaseIterable, Identifiable {
 struct NotchAnchor {
     /// The camera housing (or its stand-in): top edge flush with the screen top.
     var rect: CGRect
-    /// Height of the strip the panel keeps empty at its top so nothing draws
-    /// behind the camera or across the menu bar.
-    var topInset: CGFloat { rect.height }
+    /// Height of the band at the panel's top, level with the camera: no chat
+    /// content draws there, only the header pills beside the notch. At least
+    /// 30pt so a pill fits even under a notchless screen's ~24pt menu bar.
+    var topInset: CGFloat { max(rect.height, 30) }
 
     /// Fallback width for screens without a notch, close to a real housing.
     private static let standInWidth: CGFloat = 180
@@ -115,6 +116,21 @@ enum NotchOutline {
     }
 }
 
+extension NotchOutline {
+    /// One animation frame's outline: a body of `frame.size` hanging from the
+    /// top edge, centered on `midX`. Its shoulders and corners morph from the
+    /// notch's (`frame.shape` 0) to the open panel's (1).
+    static func island(midX: CGFloat, frame: IslandMotion.Frame, notchHeight: CGFloat) -> CGPath {
+        let t = frame.shape
+        let closedRadius = min(10, notchHeight / 3)
+        return path(
+            body: CGRect(x: midX - frame.size.width / 2, y: 0, width: frame.size.width, height: frame.size.height),
+            shoulder: 4 + (shoulder - 4) * t,
+            radius: closedRadius + (bottomRadius - closedRadius) * t
+        )
+    }
+}
+
 /// SwiftUI form of the open outline, for the panel's fill and clip.
 struct NotchPanelShape: Shape {
     func path(in rect: CGRect) -> Path {
@@ -132,5 +148,117 @@ struct PanelOutline: Shape {
         notch
             ? NotchPanelShape().path(in: rect)
             : RoundedRectangle(cornerRadius: 24, style: .continuous).path(in: rect)
+    }
+}
+
+/// The island's open/close motion. Width and height each ride their own
+/// spring: opening, the height leads and both swing a little past full size
+/// before settling; closing, both ease in without any swing, the height
+/// pulling up ahead of the narrowing. The frames are computed once and
+/// played by Core Animation as keyframes, so nothing runs per frame here.
+enum IslandMotion {
+    /// A damped spring's step response, parameterized by perceived duration
+    /// and bounce (0 = no overshoot).
+    struct Spring {
+        var duration: Double
+        var bounce: Double
+
+        /// Progress 0 → 1 (passing 1 when it bounces) at `t` seconds.
+        func progress(_ t: Double) -> Double {
+            guard t > 0 else { return 0 }
+            let omega = 2 * Double.pi / duration
+            let zeta = 1 - bounce
+            if zeta >= 1 {
+                return 1 - exp(-omega * t) * (1 + omega * t)
+            }
+            let damped = omega * (1 - zeta * zeta).squareRoot()
+            return 1 - exp(-zeta * omega * t)
+                * (cos(damped * t) + zeta * omega / damped * sin(damped * t))
+        }
+    }
+
+    static let openHeight = Spring(duration: 0.36, bounce: 0.2)
+    static let openWidth = Spring(duration: 0.42, bounce: 0.22)
+    static let closeHeight = Spring(duration: 0.24, bounce: 0)
+    static let closeWidth = Spring(duration: 0.28, bounce: 0)
+    /// The farthest the island may swing past its open size, in points. The
+    /// window keeps this much transparent margin so the swing has room.
+    static let overshootLimit: CGFloat = 12
+
+    /// One sampled frame: the island's body size and how far through the
+    /// motion (0 = notch, 1 = open) its corners are.
+    struct Frame {
+        var size: CGSize
+        var shape: CGFloat
+    }
+
+    /// Frames from `from` to `to` at 120 per second, ending exactly at `to`,
+    /// plus the motion's duration. `opening` picks the springs.
+    static func frames(from: CGSize, to: CGSize, opening: Bool) -> (frames: [Frame], duration: Double) {
+        let widthSpring = opening ? openWidth : closeWidth
+        let heightSpring = opening ? openHeight : closeHeight
+        func side(_ a: CGFloat, _ b: CGFloat, _ spring: Spring, _ t: Double) -> CGFloat {
+            let value = a + (b - a) * CGFloat(spring.progress(t))
+            // Cap the swing past the larger end; never shrink below zero.
+            return min(max(value, 0), max(a, b) + overshootLimit)
+        }
+        let step = 1.0 / 120
+        var samples: [(t: Double, frame: Frame)] = []
+        var settled = step
+        var t = 0.0
+        while t <= 1.2 {
+            let size = CGSize(width: side(from.width, to.width, widthSpring, t),
+                              height: side(from.height, to.height, heightSpring, t))
+            let shape = CGFloat(min(1, max(0, heightSpring.progress(t))))
+            samples.append((t, Frame(size: size, shape: opening ? shape : 1 - shape)))
+            if abs(size.width - to.width) > 0.5 || abs(size.height - to.height) > 0.5 { settled = t + step }
+            t += step
+        }
+        let kept = samples.filter { $0.t < settled }.map(\.frame)
+            + [Frame(size: to, shape: opening ? 1 : 0)]
+        return (kept, max(settled, step))
+    }
+}
+
+// MARK: - Island styling
+
+private struct IslandStyleKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True while the chat is drawn as the notch island (black, flat): chrome
+    /// that is a floating glass card in the window style drops its backing.
+    var islandStyle: Bool {
+        get { self[IslandStyleKey.self] }
+        set { self[IslandStyleKey.self] = newValue }
+    }
+}
+
+/// `glassCard` in the window style, nothing in the island: the input sits
+/// straight on the black panel, with no fill, border or shadow.
+struct IslandAwareGlassCard<S: InsettableShape>: ViewModifier {
+    var shape: S
+    @Environment(\.islandStyle) private var island
+
+    func body(content: Content) -> some View {
+        if island { content } else { content.glassCard(shape) }
+    }
+}
+
+extension View {
+    func islandAwareGlassCard<S: InsettableShape>(_ shape: S) -> some View {
+        modifier(IslandAwareGlassCard(shape: shape))
+    }
+}
+
+/// `pillBackground` when `enabled`, otherwise the bare content.
+struct OptionalPillBackground: ViewModifier {
+    var enabled: Bool
+    var hovered: Bool
+    var pressed: Bool
+
+    func body(content: Content) -> some View {
+        if enabled { content.pillBackground(hovered: hovered, pressed: pressed) } else { content }
     }
 }

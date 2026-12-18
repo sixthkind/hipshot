@@ -124,6 +124,8 @@ struct ProviderSwitcher: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            currentRow
+            Divider()
             HStack(spacing: 0) {
                 providerRail
                 Divider()
@@ -513,6 +515,39 @@ struct ProviderSwitcher: View {
         .onHover { inside in
             hoveredRow = inside ? key : (hoveredRow == key ? nil : hoveredRow)
         }
+    }
+
+    /// What the next message will use, whatever lane is being browsed below.
+    /// Display only: it takes no part in keyboard navigation. Fixed height,
+    /// so the size measured before presentation (bodyHeight) still holds.
+    private var currentRow: some View {
+        HStack(spacing: 8) {
+            Text("CURRENT")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(.tertiary)
+            Text(currentLabel)
+                .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(currentLabel)
+            Spacer(minLength: 4)
+            if store.selectedProvider.map(store.hasSetupEvidence) == true {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(accent)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+    }
+
+    private var currentLabel: String {
+        guard let provider = store.selectedProvider, store.hasSetupEvidence(provider) else {
+            return "No provider set up"
+        }
+        let model = store.currentModel
+        let effort = store.currentReasoningEffort.map { " · \($0)" } ?? ""
+        return "\(provider.name) · \(model.isEmpty ? "no model" : model)\(effort)"
     }
 
     private var footer: some View {

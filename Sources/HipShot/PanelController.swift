@@ -11,8 +11,18 @@ final class PanelController: NSObject, NSWindowDelegate {
     let chatStore: ChatStore // internal for the sizing smoke harness
     private var cancellables: Set<AnyCancellable> = []
     private var isHiding = false
-    /// Last content height reported by the compact (no messages) layout.
-    private var lastCompactHeight: CGFloat?
+    /// Last content height reported by the compact (no messages) layout, kept
+    /// per style: the floating layout is pills + composer, the notch layout is
+    /// the composer alone (its pills sit in the band beside the notch), so one
+    /// style's measurement is wrong for the other.
+    private var floatingCompactHeight: CGFloat?
+    private var notchCompactHeight: CGFloat?
+    private var lastCompactHeight: CGFloat? {
+        get { notchAnchor == nil ? floatingCompactHeight : notchCompactHeight }
+        set {
+            if notchAnchor == nil { floatingCompactHeight = newValue } else { notchCompactHeight = newValue }
+        }
+    }
     /// Distinguishes "a stored chat was restored" from "the first message was
     /// sent" when the panel stops being empty — they get different growth curves.
     private var lastRestoreTick = 0
@@ -21,11 +31,31 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var notchAnchor: NotchAnchor?
     /// The style the panel was last shown in, to notice a Settings change.
     private var shownStyle: PanelStyle?
+    /// The chat's hosting view. The panel's content view is a container
+    /// around it, so the notch style can keep a margin for the open swing.
+    private var hostingView: NSView!
+    /// Notch style: the black island drawn behind the chat while it opens or
+    /// closes, free to swing into the margin. Empty at rest — SwiftUI draws
+    /// the resting island itself.
+    private let islandLayer: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.fillColor = NSColor.black.cgColor
+        layer.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        return layer
+    }()
+    /// Transparent margin around the notch-style island (sides and bottom)
+    /// that gives the opening swing room to pass full size.
+    private static let notchMargin = IslandMotion.overshootLimit
 
     // Delta 2 (4a): 520pt min width keeps the header pills from colliding with
     // long model names; 120pt empty-min gives the input capsule breathing room.
     private static let minWidth: CGFloat = 520
     private static let compactMinHeight: CGFloat = 120
+    /// Notch style's compact layout is just the composer (measured: 71pt once
+    /// settled). The first open, before the layout has reported, uses this, so
+    /// the window needs no correction; the floor stops a degenerate report.
+    private static let notchCompactEstimate: CGFloat = 71
+    private static let notchCompactMinHeight: CGFloat = 48
     private static let expandedMinHeight: CGFloat = 320
     private static let defaultExpandedHeight: CGFloat = 440
     private static let defaultWidth: CGFloat = 580
@@ -57,8 +87,19 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var minContentSize: NSSize {
         NSSize(
             width: Self.minWidth,
-            height: chatStore.messages.isEmpty ? Self.compactMinHeight : Self.expandedMinHeight
+            height: chatStore.messages.isEmpty ? compactFloor : Self.expandedMinHeight
         )
+    }
+
+    /// Smallest the empty chat's content may be, per style.
+    private var compactFloor: CGFloat {
+        notchAnchor == nil ? Self.compactMinHeight : Self.notchCompactMinHeight
+    }
+
+    /// The empty chat's content height: what the layout last reported, else
+    /// the style's starting size.
+    private var compactContentHeight: CGFloat {
+        lastCompactHeight ?? (notchAnchor == nil ? Self.compactMinHeight : Self.notchCompactEstimate)
     }
 
     init(providerStore: ProviderStore, shortcutStore: ShortcutStore) {
@@ -126,8 +167,17 @@ final class PanelController: NSObject, NSWindowDelegate {
         // can't see the inset) squeezing the input capsule out the bottom edge.
         // The panel draws its own chrome; content owns the full frame.
         hostingView.safeAreaRegions = []
-        panel.contentView = hostingView
-        panel.contentView?.wantsLayer = true // presentation animates this layer
+        hostingView.autoresizingMask = [.width, .height]
+        self.hostingView = hostingView
+        // The container is what the presentation animates (floating style's
+        // scale/rise) and what holds the notch style's island layer.
+        let container = PanelContainerView(frame: panel.contentRect(forFrameRect: panel.frame))
+        container.wantsLayer = true
+        hostingView.frame = container.bounds
+        container.addSubview(hostingView)
+        container.layer?.insertSublayer(islandLayer, at: 0)
+        panel.contentView = container
+        hostingView.wantsLayer = true
         return panel
     }()
 
@@ -191,6 +241,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         isHiding = false
         panel.contentView?.layer?.removeAllAnimations()
         panel.contentView?.layer?.mask = nil
+        resetIslandLayers()
         if PanelStyle.current == .notch {
             showAtNotch()
             return
@@ -201,7 +252,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         shownStyle = .floating
         if chatStore.messages.isEmpty {
-            setContentHeight(lastCompactHeight ?? Self.compactMinHeight, animated: false)
+            setContentHeight(compactContentHeight, animated: false)
         }
         position()
         panel.alphaValue = 0
@@ -273,21 +324,37 @@ final class PanelController: NSObject, NSWindowDelegate {
         shownStyle = .notch
         panel.level = .statusBar
         panel.allowsAboveMenuBar = true
+        // No system shadow on the island: AppKit derives it from the window's
+        // contents and refreshes it lazily, so while the outline springs open
+        // or shut it lags behind, then snaps to the final shape (a visible
+        // pop-in). A black island against the menu bar does not need one.
+        panel.hasShadow = false
         state.notchInset = anchor.topInset
+        state.notchWidth = anchor.rect.width
 
         let content = chatStore.messages.isEmpty
-            ? (lastCompactHeight ?? Self.compactMinHeight)
+            ? compactContentHeight
             : expandedHeight
+        let margin = Self.notchMargin
         let size = panel.frameRect(forContentRect: NSRect(
             x: 0, y: 0,
-            width: panelWidth + NotchOutline.shoulder * 2,
-            height: content + anchor.topInset
+            width: panelWidth + NotchOutline.shoulder * 2 + margin * 2,
+            height: content + anchor.topInset + margin
         )).size
         panel.setFrame(notchFrame(
             width: min(size.width, screen.frame.width),
             height: min(size.height, screen.frame.height),
             anchor: anchor, screen: screen
         ), display: false)
+        // The island hangs inside a margin on its sides and bottom; the
+        // autoresizing mask keeps that margin through later height changes.
+        if let container = panel.contentView {
+            hostingView.frame = NSRect(
+                x: margin, y: container.isFlipped ? 0 : margin,
+                width: container.bounds.width - margin * 2,
+                height: container.bounds.height - margin
+            )
+        }
         panel.contentView?.layoutSubtreeIfNeeded()
 
         panel.alphaValue = 1
@@ -298,31 +365,8 @@ final class PanelController: NSObject, NSWindowDelegate {
                 context.duration = 0.2
                 panel.animator().alphaValue = 1
             }
-        } else if let layer = panel.contentView?.layer {
-            let mask = CAShapeLayer()
-            mask.frame = layer.bounds
-            let open = orientedPath(NotchOutline.open(in: layer.bounds.size), in: layer)
-            let closed = orientedPath(
-                NotchOutline.closed(in: layer.bounds.size, notch: anchor.rect.size), in: layer
-            )
-            mask.path = open
-            layer.mask = mask
-            // A little overshoot, settling in about a third of a second.
-            let spring = CASpringAnimation(keyPath: "path")
-            spring.fromValue = closed
-            spring.toValue = open
-            spring.mass = 1
-            spring.stiffness = 320
-            spring.damping = 26
-            spring.duration = spring.settlingDuration
-            CATransaction.begin()
-            CATransaction.setCompletionBlock { [weak layer, weak mask] in
-                MainActor.assumeIsolated {
-                    if let layer, let mask, layer.mask === mask { layer.mask = nil }
-                }
-            }
-            mask.add(spring, forKey: "notchOpen")
-            CATransaction.commit()
+        } else {
+            animateIsland(anchor: anchor, opening: true) { [weak self] in self?.resetIslandLayers() }
         }
         state.focusBump += 1
     }
@@ -334,30 +378,95 @@ final class PanelController: NSObject, NSWindowDelegate {
             self.panel.orderOut(nil)
             self.panel.alphaValue = 1
             self.panel.contentView?.layer?.removeAllAnimations()
-            self.panel.contentView?.layer?.mask = nil
+            self.resetIslandLayers()
             self.isHiding = false
         }
-        guard !reduceMotion, let layer = panel.contentView?.layer else {
+        guard !reduceMotion else {
             NSAnimationContext.runAnimationGroup({ [weak self] context in
                 context.duration = 0.11
                 self?.panel.animator().alphaValue = 0
             }, completionHandler: { MainActor.assumeIsolated(finish) })
             return
         }
+        animateIsland(anchor: anchor, opening: false, completion: finish)
+    }
+
+    /// Plays the island's spring between the notch and the open panel. The
+    /// black island layer (in the container, free to swing into the margin)
+    /// and the chat's clip mask follow the same frames; the chat fades in
+    /// just after the island starts opening, and fades out first on closing.
+    private func animateIsland(anchor: NotchAnchor, opening: Bool, completion: @escaping () -> Void) {
+        guard let containerLayer = panel.contentView?.layer, let hostLayer = hostingView.layer else {
+            completion()
+            return
+        }
+        let island = hostingView.frame
+        let openBody = CGSize(width: island.width - NotchOutline.shoulder * 2, height: island.height)
+        let notchBody = anchor.rect.size
+        let motion = IslandMotion.frames(
+            from: opening ? notchBody : openBody,
+            to: opening ? openBody : notchBody,
+            opening: opening
+        )
+        // Island paths in container coordinates (top edge = island top).
+        let islandTop = panel.contentView?.isFlipped == true ? island.minY : containerLayer.bounds.height - island.maxY
+        let islandPaths: [CGPath] = motion.frames.map { frame in
+            var shift = CGAffineTransform(translationX: 0, y: islandTop)
+            let path = NotchOutline.island(midX: island.midX, frame: frame, notchHeight: anchor.rect.height)
+            return orientedPath(path.copy(using: &shift) ?? path, in: containerLayer)
+        }
+        // The same outline in the chat's own coordinates, for its clip.
+        let maskPaths: [CGPath] = motion.frames.map { frame in
+            orientedPath(
+                NotchOutline.island(midX: island.width / 2, frame: frame, notchHeight: anchor.rect.height),
+                in: hostLayer
+            )
+        }
+
+        islandLayer.frame = containerLayer.bounds
+        islandLayer.path = islandPaths.last
         let mask = CAShapeLayer()
-        mask.frame = layer.bounds
-        let closed = orientedPath(NotchOutline.closed(in: layer.bounds.size, notch: anchor.rect.size), in: layer)
-        mask.path = closed
-        layer.mask = mask
-        let shrink = CABasicAnimation(keyPath: "path")
-        shrink.fromValue = orientedPath(NotchOutline.open(in: layer.bounds.size), in: layer)
-        shrink.toValue = closed
-        shrink.duration = 0.2
-        shrink.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.9, 0.6)
+        mask.frame = hostLayer.bounds
+        mask.path = maskPaths.last
+        hostLayer.mask = mask
+
+        func keyframes(_ paths: [CGPath]) -> CAKeyframeAnimation {
+            let animation = CAKeyframeAnimation(keyPath: "path")
+            animation.values = paths
+            animation.duration = motion.duration
+            animation.calculationMode = .linear
+            return animation
+        }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        if opening {
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.beginTime = CACurrentMediaTime() + 0.06
+            fade.duration = 0.2
+            fade.fillMode = .backwards
+        } else {
+            fade.fromValue = 1
+            fade.toValue = 0
+            fade.duration = 0.12
+            fade.fillMode = .forwards
+            fade.isRemovedOnCompletion = false
+        }
+        fade.timingFunction = CAMediaTimingFunction(name: opening ? .easeOut : .easeIn)
+
         CATransaction.begin()
-        CATransaction.setCompletionBlock { MainActor.assumeIsolated(finish) }
-        mask.add(shrink, forKey: "notchClose")
+        CATransaction.setCompletionBlock { MainActor.assumeIsolated(completion) }
+        islandLayer.add(keyframes(islandPaths), forKey: "island")
+        mask.add(keyframes(maskPaths), forKey: "island")
+        hostLayer.add(fade, forKey: "islandFade")
         CATransaction.commit()
+    }
+
+    /// Clears everything the island animation leaves on the layers.
+    private func resetIslandLayers() {
+        islandLayer.removeAllAnimations()
+        islandLayer.path = nil
+        hostingView?.layer?.removeAnimation(forKey: "islandFade")
+        hostingView?.layer?.mask = nil
     }
 
     /// Panel frame centered on the notch with its top on the screen's top
@@ -372,10 +481,12 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func leaveNotchStyle() {
         notchAnchor = nil
         state.notchInset = 0
+        state.notchWidth = 0
         panel.level = .floating
         panel.allowsAboveMenuBar = false
+        panel.hasShadow = true
         let content = chatStore.messages.isEmpty
-            ? (lastCompactHeight ?? Self.compactMinHeight)
+            ? compactContentHeight
             : expandedHeight
         let size = panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: panelWidth, height: content)).size
         let frame = panel.frame
@@ -383,6 +494,13 @@ final class PanelController: NSObject, NSWindowDelegate {
             NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height),
             display: false
         )
+        if let container = panel.contentView { hostingView.frame = container.bounds }
+    }
+
+    /// Notch style: the window height beyond the chat's own — the camera band
+    /// above it and the swing margin below. 0 in the floating style.
+    private var notchExtraHeight: CGFloat {
+        notchAnchor == nil ? 0 : state.notchInset + Self.notchMargin
     }
 
     /// NotchOutline paths are top-down; flip them when the layer is y-up.
@@ -515,7 +633,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private func compactHeightChanged(_ height: CGFloat) {
         guard chatStore.messages.isEmpty else { return }
-        let clamped = max(height, Self.compactMinHeight)
+        let clamped = max(height, compactFloor)
         lastCompactHeight = clamped
         setContentHeight(clamped, animated: panel.isVisible)
     }
@@ -529,7 +647,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         timing: CAMediaTimingFunction = CAMediaTimingFunction(name: .easeOut)
     ) {
         // Notch style: the empty camera strip sits on top of the chat's height.
-        let contentHeight = contentHeight + state.notchInset
+        let contentHeight = contentHeight + notchExtraHeight
         let currentContent = panel.contentRect(forFrameRect: panel.frame)
         guard abs(currentContent.height - contentHeight) > 1 else { return }
         var newContent = currentContent
@@ -554,7 +672,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// the window's min/max to zero during layout regardless of sizingOptions.
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
         var minContent = minContentSize
-        minContent.height += state.notchInset
+        minContent.height += notchExtraHeight
         let minFrame = sender.frameRect(forContentRect: NSRect(origin: .zero, size: minContent)).size
         // Notch style: the panel stays centered on the notch, so only the
         // height follows the drag.
@@ -564,7 +682,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         // is thrown away by the next compact height report anyway. Width stays free;
         // the user's preferred expanded height is remembered separately.
         if chatStore.messages.isEmpty {
-            let content = NSSize(width: 0, height: (lastCompactHeight ?? Self.compactMinHeight) + state.notchInset)
+            let content = NSSize(width: 0, height: compactContentHeight + notchExtraHeight)
             let locked = sender.frameRect(forContentRect: NSRect(origin: .zero, size: content)).height
             return NSSize(width: width, height: locked)
         }
@@ -608,7 +726,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             panelWidth = content.width
         }
         if !chatStore.messages.isEmpty {
-            expandedHeight = content.height - state.notchInset
+            expandedHeight = content.height - notchExtraHeight
         }
     }
 
@@ -623,4 +741,11 @@ final class PanelController: NSObject, NSWindowDelegate {
             panel.setFrameOrigin(fixed.origin)
         }
     }
+}
+
+/// The panel's content view: a flipped (top-down, like NSHostingView)
+/// container around the chat, so the notch style can draw its island layer
+/// behind the chat and keep a margin around it.
+final class PanelContainerView: NSView {
+    override var isFlipped: Bool { true }
 }

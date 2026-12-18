@@ -107,6 +107,9 @@ struct ChatView: View {
                 PanelGlassBackground()
             }
         }
+        .overlay(alignment: .top) {
+            if notchStyle { notchBand }
+        }
         .clipShape(PanelOutline(notch: notchStyle))
         .overlay {
             if !notchStyle {
@@ -132,6 +135,7 @@ struct ChatView: View {
         // The island is black whatever the system appearance: dark text
         // styling keeps it readable.
         .environment(\.colorScheme, notchStyle ? .dark : scheme)
+        .environment(\.islandStyle, notchStyle)
         // No SwiftUI min frame here: the window enforces minimums (PanelController
         // windowWillResize). A root larger than the window would render CENTERED
         // in it, clipping the pills and composer off the top/bottom edges.
@@ -185,20 +189,25 @@ struct ChatView: View {
                 // adopt lands. The animation below crossfades the swap both ways —
                 // the outgoing chat dims out under the dots, and the dots dim out
                 // under the restored transcript's own reveal.
-                pillsRow
-                    .padding(12)
-                    .background(dragStrip)
-                    .transition(.opacity)
+                if !notchStyle {
+                    pillsRow
+                        .padding(12)
+                        .background(dragStrip)
+                        .transition(.opacity)
+                }
                 ChatLoadingIndicator()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.opacity)
             } else if store.messages.isEmpty || draftEditorShown {
                 // The ⌘E editor keeps the header pills visible (4d); only the
-                // transcript hides while it's open.
-                pillsRow
-                    .padding(12)
-                    .background(dragStrip)
-                    .transition(.opacity)
+                // transcript hides while it's open. Notch style: the pills
+                // live in the band beside the notch instead.
+                if !notchStyle {
+                    pillsRow
+                        .padding(12)
+                        .background(dragStrip)
+                        .transition(.opacity)
+                }
             } else {
                 transcriptZone
                     .transition(.opacity)
@@ -241,9 +250,9 @@ struct ChatView: View {
     // cluster is fixedSize — it never compresses (4a).
     private var pillsRow: some View {
         HStack(spacing: 10) {
-            modelPill
+            modelPill(compact: false)
             Spacer(minLength: 0)
-            actionPill
+            actionPill(compact: false)
                 .fixedSize()
         }
         .background(
@@ -257,12 +266,14 @@ struct ChatView: View {
     // Delta 5 (7c): a cascading provider→model→effort popover, not a Menu.
     // Effort appears only for models with explicit capability metadata; browsing
     // any lane must not switch what the next message uses until a row commits.
-    private var modelPill: some View {
+    /// `compact`: the notch band's pill — model name only, slimmer, capped by
+    /// the band rather than the header row.
+    private func modelPill(compact: Bool) -> some View {
         Button {
             switcherShown.toggle()
         } label: {
             HStack(spacing: 4) {
-                Text(switcherLabel)
+                Text(compact ? switcherShortLabel : switcherLabel)
                     .font(.system(size: 11.5, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -270,30 +281,37 @@ struct ChatView: View {
                     .font(.system(size: 8, weight: .semibold))
                     .layoutPriority(1)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(compact && (modelPillHovered || switcherShown) ? .primary : .secondary)
             .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .padding(.vertical, compact ? 4 : 6)
             // Whole pill is clickable — plain-style controls only hit-test
             // opaque pixels without an explicit content shape.
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help("Switch provider & model — applies to your next message")
+        .help(compact
+              ? "\(switcherLabel) — click to switch; applies to your next message"
+              : "Switch provider & model — applies to your next message")
         .fixedSize(horizontal: false, vertical: true)
-        .pillBackground(hovered: modelPillHovered, pressed: switcherShown)
+        // The notch band's pills have no capsule backing: hover and the open
+        // switcher read through the label brightening instead.
+        .modifier(OptionalPillBackground(
+            enabled: !compact, hovered: modelPillHovered, pressed: switcherShown
+        ))
         .onHover { modelPillHovered = $0 }
         .popover(isPresented: $switcherShown, arrowEdge: .bottom) {
             ProviderSwitcher(store: providerStore)
         }
         // Invisible cap: the visible pill hugs its content, but never exceeds
-        // 46% of the header row (the label truncates instead).
-        .frame(maxWidth: max(headerWidth * 0.46, 140), alignment: .leading)
+        // 46% of the header row (the label truncates instead). The notch band
+        // caps the compact pill itself.
+        .frame(maxWidth: compact ? .infinity : max(headerWidth * 0.46, 140), alignment: .leading)
     }
 
     // Icon grid (4b): 14pt symbols in fixed 20×20 slots, 8pt gap, 4×8 padding
     // ≙ 28pt capsule height; active states are plain circular fills over the
     // slot — no negative margins.
-    private var actionPill: some View {
+    private func actionPill(compact: Bool) -> some View {
         HStack(spacing: 8) {
             Button {
                 historyShown.toggle()
@@ -336,11 +354,44 @@ struct ChatView: View {
             .help(state.pinned ? "Unpin — hide when clicking away (⌘P)" : "Keep on top (⌘P)")
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: state.pinned)
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(compact && actionPillHovered ? .primary : .secondary)
         .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .pillBackground(hovered: actionPillHovered)
+        .padding(.vertical, compact ? 2 : 4)
+        .modifier(OptionalPillBackground(enabled: !compact, hovered: actionPillHovered, pressed: false))
         .onHover { actionPillHovered = $0 }
+    }
+
+    /// The notch band's model pill: the model alone. The provider and effort
+    /// are in its tooltip and at the top of the switcher.
+    private var switcherShortLabel: String {
+        guard let provider = providerStore.selectedProvider,
+              providerStore.hasSetupEvidence(provider) else { return "Set up a provider…" }
+        let model = providerStore.currentModel
+        return model.isEmpty ? "no model" : model
+    }
+
+    /// Notch style's header: the model pill left of the notch, the action pill
+    /// right of it, in the band level with the camera. The panel is centered
+    /// on the notch, so each side gets half of what the notch leaves.
+    private var notchBand: some View {
+        GeometryReader { geometry in
+            let side = max(0, (geometry.size.width - state.notchWidth) / 2 - NotchOutline.shoulder)
+            HStack(spacing: 0) {
+                modelPill(compact: true)
+                    .padding(.leading, 12)
+                    .padding(.trailing, 8)
+                    .frame(width: side, alignment: .leading)
+                Spacer(minLength: 0)
+                actionPill(compact: true)
+                    .fixedSize()
+                    .padding(.trailing, 12)
+                    .padding(.leading, 8)
+                    .frame(width: side, alignment: .trailing)
+            }
+            .padding(.horizontal, NotchOutline.shoulder)
+            .frame(width: geometry.size.width, height: state.notchInset)
+        }
+        .frame(height: state.notchInset)
     }
 
     private var switcherLabel: String {
@@ -543,7 +594,10 @@ struct ChatView: View {
                             onWindowChange: { windowIDs = $0 }
                         )
                     )
-                    .padding(.top, 56)
+                    // Room for the pills the transcript scrolls under. Notch
+                    // style has them in the band above. Fixed, not tied to the
+                    // find bar: changing it would shift every row (windowing).
+                    .padding(.top, notchStyle ? 12 : 56)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
                     // 5d: the restore reveal. Opacity/offset on the group only —
@@ -590,13 +644,15 @@ struct ChatView: View {
             )
             .overlay(alignment: .top) {
                 VStack(spacing: 0) {
-                    pillsRow
-                        .padding(.horizontal, 12)
-                        .padding(.top, 12)
-                        // The bar tucks up under the pills (5a): the row's bottom
-                        // inset drops to 4 while it's open.
-                        .padding(.bottom, findShown ? 4 : 12)
-                        .background(dragStrip)
+                    if !notchStyle {
+                        pillsRow
+                            .padding(.horizontal, 12)
+                            .padding(.top, 12)
+                            // The bar tucks up under the pills (5a): the row's bottom
+                            // inset drops to 4 while it's open.
+                            .padding(.bottom, findShown ? 4 : 12)
+                            .background(dragStrip)
+                    }
                     if findShown {
                         findBar(matchCount: hits.count)
                             .padding(.horizontal, 12)
@@ -951,7 +1007,7 @@ struct ChatView: View {
     private var topFade: some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: 44)
+                .frame(height: notchStyle && !findShown ? 16 : 44)
             Color.black
         }
     }

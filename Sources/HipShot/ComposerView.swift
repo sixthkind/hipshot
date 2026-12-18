@@ -558,7 +558,7 @@ struct ComposerView: View {
             .padding(.bottom, 6)
         }
         .buttonStyle(.plain)
-        .glassCard(RoundedRectangle(cornerRadius: editorMode ? 18 : 21.5, style: .continuous))
+        .islandAwareGlassCard(RoundedRectangle(cornerRadius: editorMode ? 18 : 21.5, style: .continuous))
     }
 
     private var editorFooter: some View {

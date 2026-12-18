@@ -18,6 +18,9 @@ final class PanelState: ObservableObject {
     /// Notch style only: height of the empty strip at the panel's top (the
     /// camera housing / menu bar). 0 means the classic floating style.
     @Published var notchInset: CGFloat = 0
+    /// Notch style only: the notch's width. The panel is centered on it, and
+    /// the header pills sit to either side of it.
+    @Published var notchWidth: CGFloat = 0
 
     // MARK: - Persistence
 
