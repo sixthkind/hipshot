@@ -40,6 +40,15 @@ final class FloatingPanel: NSPanel {
         standardWindowButton(.zoomButton)?.isHidden = true
     }
 
+    /// Notch style: the panel's top edge sits at the very top of the screen,
+    /// over the menu bar. AppKit pushes titled windows below the menu bar
+    /// unless this skips the constraint.
+    var allowsAboveMenuBar = false
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        allowsAboveMenuBar ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 

@@ -84,6 +84,10 @@ struct ChatView: View {
 
     private var accent: Color { Theme.color(accentHex) }
 
+    /// Notch panel style (Settings › Appearance): a black island hanging from
+    /// the notch instead of the glass window. Same content either way.
+    private var notchStyle: Bool { state.notchInset > 0 }
+
     var body: some View {
         VStack(spacing: 0) {
             mainContent
@@ -91,21 +95,43 @@ struct ChatView: View {
                 Spacer(minLength: 0)
             }
         }
+        // Notch style: keep the camera strip empty, and keep content out of the
+        // shoulders that flare into the menu bar.
+        .padding(.top, state.notchInset)
+        .padding(.horizontal, notchStyle ? NotchOutline.shoulder : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { PanelGlassBackground() }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(Theme.panelBorder(dark: scheme == .dark), lineWidth: 0.5)
-        )
-        .overlay {
-            if dropTargeted {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(accent, lineWidth: 3)
-                    .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .allowsHitTesting(false)
+        .background {
+            if notchStyle {
+                Color.black
+            } else {
+                PanelGlassBackground()
             }
         }
+        .clipShape(PanelOutline(notch: notchStyle))
+        .overlay {
+            if !notchStyle {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(Theme.panelBorder(dark: scheme == .dark), lineWidth: 0.5)
+            }
+        }
+        .overlay {
+            if dropTargeted {
+                if notchStyle {
+                    NotchPanelShape()
+                        .stroke(accent, lineWidth: 3)
+                        .background(accent.opacity(0.08), in: NotchPanelShape())
+                        .allowsHitTesting(false)
+                } else {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(accent, lineWidth: 3)
+                        .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        // The island is black whatever the system appearance: dark text
+        // styling keeps it readable.
+        .environment(\.colorScheme, notchStyle ? .dark : scheme)
         // No SwiftUI min frame here: the window enforces minimums (PanelController
         // windowWillResize). A root larger than the window would render CENTERED
         // in it, clipping the pills and composer off the top/bottom edges.
@@ -142,6 +168,13 @@ struct ChatView: View {
         }
     }
 
+    /// The window-drag surface behind the pills. The notch style is pinned to
+    /// the notch, so it has none.
+    @ViewBuilder
+    private var dragStrip: some View {
+        if !notchStyle { WindowDragStrip() }
+    }
+
     private var mainContent: some View {
         VStack(spacing: 0) {
             if store.isLoadingConversation {
@@ -154,7 +187,7 @@ struct ChatView: View {
                 // under the restored transcript's own reveal.
                 pillsRow
                     .padding(12)
-                    .background(WindowDragStrip())
+                    .background(dragStrip)
                     .transition(.opacity)
                 ChatLoadingIndicator()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -164,7 +197,7 @@ struct ChatView: View {
                 // transcript hides while it's open.
                 pillsRow
                     .padding(12)
-                    .background(WindowDragStrip())
+                    .background(dragStrip)
                     .transition(.opacity)
             } else {
                 transcriptZone
@@ -563,7 +596,7 @@ struct ChatView: View {
                         // The bar tucks up under the pills (5a): the row's bottom
                         // inset drops to 4 while it's open.
                         .padding(.bottom, findShown ? 4 : 12)
-                        .background(WindowDragStrip())
+                        .background(dragStrip)
                     if findShown {
                         findBar(matchCount: hits.count)
                             .padding(.horizontal, 12)

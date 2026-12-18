@@ -15,6 +15,10 @@ final class PanelState: ObservableObject {
     /// this to move keyboard focus into the input field.
     @Published var focusBump = 0
 
+    /// Notch style only: height of the empty strip at the panel's top (the
+    /// camera housing / menu bar). 0 means the classic floating style.
+    @Published var notchInset: CGFloat = 0
+
     // MARK: - Persistence
 
     private static let pinKey = "panelPinned"

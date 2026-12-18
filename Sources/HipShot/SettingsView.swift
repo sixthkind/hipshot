@@ -63,6 +63,7 @@ struct SettingsView: View {
     @AppStorage("bubbleStyle") private var bubbleStyleRaw = BubbleStyle.accentTint.rawValue
     @AppStorage("streamingMode") private var streamingModeRaw = StreamingMode.perCharacter.rawValue
     @AppStorage("liquidGlass") private var liquidGlass = true
+    @AppStorage(PanelStyle.key) private var panelStyleRaw = PanelStyle.floating.rawValue
     @AppStorage("panelTint") private var panelTint = -1.0
     @AppStorage("appearance") private var appearanceRaw = AppearanceChoice.auto.rawValue
     /// Dock-icon mode: promotes the app to `.regular` (Dock + ⌘Tab) live.
@@ -249,6 +250,18 @@ struct SettingsView: View {
 
     private var appearanceTab: some View {
         Form {
+            Section {
+                Picker("Panel style", selection: $panelStyleRaw) {
+                    ForEach(PanelStyle.allCases) { style in
+                        Text(style.label).tag(style.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                sectionHeader("Panel")
+            } footer: {
+                sectionFooter("Notch: HipShot drops down from the top of the screen, from the notch on MacBooks, as a black panel. Takes effect the next time the panel opens. Default: Floating window.")
+            }
             Section {
                 appearanceRow
                 accentRow
