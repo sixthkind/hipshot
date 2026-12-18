@@ -171,6 +171,8 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private lazy var panel: FloatingPanel = {
         let panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: expandedHeight))
+        // Not part of any desktop: a desktop swipe must not leave it behind.
+        OverlaySpace.shared?.add(panel)
         // Minimum size is enforced in windowWillResize, NOT via contentMinSize:
         // NSHostingView (even with sizingOptions = []) clears the window's
         // min/max constraints to zero during layout, so contentMinSize writes

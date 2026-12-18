@@ -177,6 +177,7 @@ final class NotchActivityIndicator {
         container.layer?.addSublayer(shape)
         container.layer?.addSublayer(dotHost)
         panel.contentView = container
+        OverlaySpace.shared?.add(panel)
         return panel
     }
 
