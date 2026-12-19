@@ -1,9 +1,9 @@
 import SwiftUI
 
 extension Notification.Name {
-    static let popChatOpenSettings = Notification.Name("PopChatOpenSettings")
+    static let hipshotOpenSettings = Notification.Name("HipShotOpenSettings")
     /// Posted by FloatingPanel when ⌘V carries files/an image to attach.
-    static let popChatAttachPasteboard = Notification.Name("PopChatAttachPasteboard")
+    static let hipshotAttachPasteboard = Notification.Name("HipShotAttachPasteboard")
 }
 
 /// The "Glass" panel: translucent rounded shell, header chrome as overlay pills

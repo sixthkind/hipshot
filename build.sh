@@ -1,8 +1,8 @@
 #!/bin/bash
-# Builds PopChat.app into dist/. SwiftPM produces the binary; this script wraps it
+# Builds HipShot.app into dist/. SwiftPM produces the binary; this script wraps it
 # in an app bundle (LSUIElement menu bar app) and signs it.
 #
-# Signing identity comes from POPCHAT_SIGN_IDENTITY; the default "-" is ad-hoc, which
+# Signing identity comes from HIPSHOT_SIGN_IDENTITY; the default "-" is ad-hoc, which
 # is right for local iteration. release.sh sets it to the Developer ID and that branch
 # additionally enables the hardened runtime + a secure timestamp, both of which
 # notarization refuses to proceed without.
@@ -10,20 +10,20 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 CONFIG="${1:-release}"
-SIGN_ID="${POPCHAT_SIGN_IDENTITY:--}"
+SIGN_ID="${HIPSHOT_SIGN_IDENTITY:--}"
 # SwiftPM's generated Bundle.module accessors embed the build-products directory's
 # ABSOLUTE PATH as a string literal in the binary (a dev-time fallback lookup), so a
 # build made here ships "/Users/<name>/..." inside the executable. release.sh points
-# POPCHAT_SCRATCH at a neutral path so the published DMG carries no home directory.
-SCRATCH="${POPCHAT_SCRATCH:-.build}"
+# HIPSHOT_SCRATCH at a neutral path so the published DMG carries no home directory.
+SCRATCH="${HIPSHOT_SCRATCH:-.build}"
 
 # SDK: Command Line Tools 27.0 (beta, September 2026) made its default SDK's SwiftUI
 # declare @State and friends as MACROS whose plugin (libSwiftUIMacros) ships only
 # inside Xcode, so under the CLT every SwiftUI file fails with "plugin for module
 # 'SwiftUIMacros' not found". Until a CLT carries the plugin, build against the
-# newest installed SDK that predates it. POPCHAT_SDK overrides; empty = toolchain default.
-SDK="${POPCHAT_SDK-}"
-if [ -z "${POPCHAT_SDK+x}" ]; then
+# newest installed SDK that predates it. HIPSHOT_SDK overrides; empty = toolchain default.
+SDK="${HIPSHOT_SDK-}"
+if [ -z "${HIPSHOT_SDK+x}" ]; then
     TOOLCHAIN_PLUGINS="$(dirname "$(xcrun --find swift)")/../lib/swift/host/plugins"
     SDK_DIR="$(dirname "$(xcrun --show-sdk-path)")"
     if [ ! -e "$TOOLCHAIN_PLUGINS/libSwiftUIMacros.dylib" ] \
@@ -36,15 +36,15 @@ fi
 
 # --build-system native, explicitly: swift-build's newer default backend lays products
 # out differently (.build/out/Products/<Config>) and generates a different Bundle.module
-# accessor; the paths below and Sources/PopChatBundleShim are written against native.
+# accessor; the paths below and Sources/HipShotBundleShim are written against native.
 swift build -c "$CONFIG" --scratch-path "$SCRATCH" --build-system native ${SDK:+--sdk "$SDK"}
 
-BIN="$SCRATCH/$CONFIG/PopChat"
-APP="dist/PopChat.app"
+BIN="$SCRATCH/$CONFIG/HipShot"
+APP="dist/HipShot.app"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/PopChat"
+cp "$BIN" "$APP/Contents/MacOS/HipShot"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"   # CFBundleIconFile
 
@@ -74,7 +74,7 @@ else
 fi
 # From INSIDE the assembled app, because that is the only place the check means
 # anything: the dependencies' Bundle.module accessors never look in Contents/Resources
-# (see Sources/PopChatBundleShim), and a copy that ran fine from .build/ shipped a
+# (see Sources/HipShotBundleShim), and a copy that ran fine from .build/ shipped a
 # DMG that crashed on the first hotkey recorder or LaTeX message everywhere else.
-"$APP/Contents/MacOS/PopChat" --smoke-bundles
+"$APP/Contents/MacOS/HipShot" --smoke-bundles
 echo "Run with: open $APP"

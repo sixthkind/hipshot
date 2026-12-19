@@ -380,7 +380,7 @@ struct ComposerView: View {
             recall = nil
             onFocusRequest()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .popChatAttachPasteboard)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .hipshotAttachPasteboard)) { _ in
             model.handlePasteboard()
         }
     }

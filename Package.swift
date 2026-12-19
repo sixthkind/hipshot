@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "PopChat",
+    name: "HipShot",
     platforms: [.macOS(.v14)],
     dependencies: [
         // Pinned below 1.16.0: later versions contain #Preview macros, which fail to
@@ -14,11 +14,11 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "PopChat",
-            dependencies: ["KeyboardShortcuts", "CoreXLSX", "Splash", "SwiftMath", "PopChatBundleShim"],
-            path: "Sources/PopChat"
+            name: "HipShot",
+            dependencies: ["KeyboardShortcuts", "CoreXLSX", "Splash", "SwiftMath", "HipShotBundleShim"],
+            path: "Sources/HipShot"
         ),
         // Objective-C: the Bundle.module redirect for the assembled .app (see the .m).
-        .target(name: "PopChatBundleShim", path: "Sources/PopChatBundleShim"),
+        .target(name: "HipShotBundleShim", path: "Sources/HipShotBundleShim"),
     ]
 )
