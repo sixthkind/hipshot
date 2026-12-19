@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func hidePanel() { panelController.hide() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppShortcut.removeLegacyGlobalRegistrations()
         // Auto / Light / Dark (Settings › General): NSApp.appearance reaches every
         // window at once — panel, Settings, popovers; nil follows the system.
         AppearanceChoice.applyCurrent()

@@ -75,17 +75,14 @@ final class FloatingPanel: NSPanel {
         // Only the four real modifiers: arrow-key events also carry .function
         // and .numericPad, which an exact match on the full mask would reject.
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if chars == "t" {
-            if flags == .command { return .newTab }
-            if flags == [.command, .shift] { return .toggleMode }
-        }
-        if flags == [.command, .shift] {
-            // "[" / "]" are Shift-dependent on a US keyboard ("{" / "}"), and
-            // sit elsewhere on others — accept the characters and the key.
-            if ["[", "{"].contains(chars) || event.keyCode == 33 { return .previous }
-            if ["]", "}"].contains(chars) || event.keyCode == 30 { return .next }
-        }
+        // Recorded bindings (Settings → Shortcuts), matched on exact key and
+        // modifiers — "[" / "]" sit elsewhere on other layouts, so keys, not
+        // characters.
+        if AppShortcut.newTab.matches(event) { return .newTab }
+        if AppShortcut.toggleTerminal.matches(event) { return .toggleMode }
+        if AppShortcut.previousTab.matches(event) { return .previous }
+        if AppShortcut.nextTab.matches(event) { return .next }
+        // ⌥⌘← / ⌥⌘→ stay as fixed alternates for previous / next.
         if flags == [.command, .option] {
             if event.keyCode == 123 { return .previous } // ←
             if event.keyCode == 124 { return .next }     // →

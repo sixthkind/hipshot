@@ -417,8 +417,8 @@ struct ComposerView: View {
                             .frame(width: 24, height: 24)
                             .contentShape(Circle())
                     }
-                    .keyboardShortcut("e", modifiers: .command) // ⌘E toggles the editor
-                    .help("Close editor (⌘E or Esc)")
+                    .keyboardShortcut(for: .editor)
+                    .help("Close editor\(AppShortcut.editor.hint) or Esc")
                 }
                 .padding(.top, 10)
                 .padding(.leading, 14)
@@ -454,8 +454,8 @@ struct ComposerView: View {
                             .frame(width: 24, height: 24)
                             .contentShape(Circle())
                     }
-                    .keyboardShortcut("e", modifiers: .command)
-                    .help("Expand editor (⌘E)")
+                    .keyboardShortcut(for: .editor)
+                    .help("Expand editor\(AppShortcut.editor.hint)")
                     .padding(.bottom, 3.5)
                     .transition(Self.chromeFade)
                     sendOrStopButton(size: 26)
@@ -478,7 +478,7 @@ struct ComposerView: View {
             Text("↩ newline · ⌘↩ send")
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
-            sendOrStopButton(size: 26, sendShortcut: .init(.return, modifiers: .command))
+            sendOrStopButton(size: 26, useSendShortcut: true)
         }
         .buttonStyle(.plain)
     }
@@ -562,7 +562,7 @@ struct ComposerView: View {
     }
 
     @ViewBuilder
-    private func sendOrStopButton(size: CGFloat, sendShortcut: KeyboardShortcut? = nil) -> some View {
+    private func sendOrStopButton(size: CGFloat, useSendShortcut: Bool = false) -> some View {
         if isStreaming {
             Button(action: onStop) {
                 Image(systemName: "stop.circle.fill")
@@ -581,10 +581,10 @@ struct ComposerView: View {
                     .contentShape(Circle())
             }
             .disabled(!canSend)
-            if let sendShortcut {
+            if useSendShortcut {
                 button
-                    .keyboardShortcut(sendShortcut)
-                    .help("Send (⌘↩)")
+                    .keyboardShortcut(for: .send)
+                    .help("Send\(AppShortcut.send.hint)")
             } else {
                 button
                     .help("Send")

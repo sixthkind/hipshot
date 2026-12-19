@@ -139,7 +139,7 @@ struct ChatView: View {
         .onChange(of: state.mode) { _, _ in reportFit() }
         // While the history popover is key, ITS ⌘F wins (popovers get their own
         // window), which is what "⌘F in history searches the histories" means.
-        .keyCommand("f") { toggleFind() }
+        .keyCommand(for: .find) { toggleFind() }
         .onChange(of: draftEditorShown) { _, shown in
             // The editor needs real height even when the chat is empty; the
             // compact preference resumes reporting when the editor closes.
@@ -370,8 +370,8 @@ struct ChatView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .keyboardShortcut("y", modifiers: .command)
-            .help("Recent chats (⌘Y)")
+            .keyboardShortcut(for: .history)
+            .help("Recent chats\(AppShortcut.history.hint)")
             .popover(isPresented: $historyShown, arrowEdge: .bottom) {
                 HistoryPopover(store: store)
             }
@@ -389,8 +389,8 @@ struct ChatView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .keyboardShortcut("n", modifiers: .command)
-            .help(state.mode == .terminal ? "New terminal (⌘N)" : "New chat (⌘N)")
+            .keyboardShortcut(for: .newChat)
+            .help((state.mode == .terminal ? "New terminal" : "New chat") + AppShortcut.newChat.hint)
             if terminalEnabled || state.mode == .terminal {
                 Button {
                     state.mode = state.mode == .terminal ? .chat : .terminal
@@ -403,7 +403,7 @@ struct ChatView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help(state.mode == .terminal ? "Back to chat (⇧⌘T)" : "Terminal (⇧⌘T)")
+                .help((state.mode == .terminal ? "Back to chat" : "Terminal") + AppShortcut.toggleTerminal.hint)
             }
             Button {
                 state.pinned.toggle()
@@ -416,8 +416,8 @@ struct ChatView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .keyboardShortcut("p", modifiers: .command)
-            .help(state.pinned ? "Unpin — hide when clicking away (⌘P)" : "Keep on top (⌘P)")
+            .keyboardShortcut(for: .pin)
+            .help((state.pinned ? "Unpin — hide when clicking away" : "Keep on top") + AppShortcut.pin.hint)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: state.pinned)
         }
         .foregroundStyle(compact && actionPillHovered ? .primary : .secondary)
@@ -767,8 +767,8 @@ struct ChatView: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .fixedSize()
-            findStepButton("chevron.up", modifiers: [.command, .shift], enabled: matchCount > 0) { stepMatch(-1) }
-            findStepButton("chevron.down", modifiers: .command, enabled: matchCount > 0) { stepMatch(1) }
+            findStepButton("chevron.up", item: .findPrevious, enabled: matchCount > 0) { stepMatch(-1) }
+            findStepButton("chevron.down", item: .findNext, enabled: matchCount > 0) { stepMatch(1) }
             Button(action: closeFind) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
@@ -793,7 +793,7 @@ struct ChatView: View {
 
     private func findStepButton(
         _ symbol: String,
-        modifiers: EventModifiers,
+        item: AppShortcut,
         enabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
@@ -806,8 +806,8 @@ struct ChatView: View {
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
         .disabled(!enabled)
-        .keyboardShortcut("g", modifiers: modifiers)
-        .help(symbol == "chevron.up" ? "Previous match (⇧⌘G)" : "Next match (⌘G)")
+        .keyboardShortcut(for: item)
+        .help((symbol == "chevron.up" ? "Previous match" : "Next match") + item.hint)
     }
 
     /// Transcript scrolls under the pills; the top 44pt fades out beneath them.

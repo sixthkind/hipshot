@@ -52,9 +52,9 @@ Open Settings from the menu bar icon or **⌘,** inside the panel.
 - **Providers** — pick a preset or add a custom OpenAI-compatible endpoint, paste an API key, and fetch the model list. **Add Provider…** also offers a *Free tiers* section (Groq, Google Gemini, Mistral, Cerebras, NVIDIA NIM, Cohere, Hugging Face) that fills in the right base URL and links where to get a key. ChatGPT-subscription access has two separate presets:
     - *OpenAI (Codex app-server)*: preferred. You must install and update Codex yourself, run `codex login` in Terminal, and ensure HipShot can find the `codex` executable (an explicit path field is available). HipShot only starts the local app-server; it does not install Codex or own/copy its login.
     - *OpenAI subscription (unofficial)*: the existing direct OAuth flow. It opens your browser and needs port 1455 during sign-in. Because it calls a backend not documented for third-party apps, it may break and may carry account or terms risk.
-- **Web Search** — choose the engine; Tavily/Brave need keys, DuckDuckGo doesn't.
+    - *Web Search* sits below the provider list: choose the engine; Tavily/Brave need keys, DuckDuckGo doesn't.
 - **Commands** — edit the system prompt and define slash commands.
-- **Hotkey** — record whatever global shortcut you want (⌥Space by default).
+- **Shortcuts** — record the global hotkey (⌥Space by default) and every in-panel shortcut: new chat, history, pin, send, editor, find, and terminal/tab switching.
 
 HipShot checks GitHub Releases once a day and tells you in Settings › General (and in the menu bar icon's menu) when a newer version exists. It never downloads or installs anything — you update by opening the release page and dragging the new build to Applications, the same way you installed it. Turn the check off in Settings › General.
 

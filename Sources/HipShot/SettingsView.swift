@@ -6,16 +6,15 @@ import ServiceManagement
 /// System Settings-style window: toolbar tabs over a grouped form per tab.
 struct SettingsView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case general, providers, webSearch, commands, hotkey, terminal
+        case general, providers, commands, shortcuts, terminal
 
         var id: String { rawValue }
         var label: String {
             switch self {
             case .general: "General"
             case .providers: "Providers"
-            case .webSearch: "Web Search"
             case .commands: "Commands"
-            case .hotkey: "Hotkey"
+            case .shortcuts: "Shortcuts"
             case .terminal: "Terminal"
             }
         }
@@ -23,9 +22,8 @@ struct SettingsView: View {
             switch self {
             case .general: "gearshape"
             case .providers: "key"
-            case .webSearch: "globe"
             case .commands: "slash.circle"
-            case .hotkey: "keyboard"
+            case .shortcuts: "keyboard"
             case .terminal: "terminal"
             }
         }
@@ -104,9 +102,8 @@ struct SettingsView: View {
                 switch tab {
                 case .general: generalTab
                 case .providers: providersTab
-                case .webSearch: webSearchTab
                 case .commands: commandsTab
-                case .hotkey: hotkeyTab
+                case .shortcuts: shortcutsTab
                 case .terminal: terminalTab
                 }
             }
@@ -419,6 +416,8 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, 2)
                     .help("~/Library/Application Support/HipShot/secrets.json, user-only permissions.")
+                webSearchSection
+                    .padding(.top, 14)
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
@@ -961,7 +960,7 @@ struct SettingsView: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
-        Text("Web search: Codex runs its own web search, switched by the globe in the chat input. The engine choice and round cap in Settings → Web Search don't apply to this provider.")
+        Text("Web search: Codex runs its own web search, switched by the globe in the chat input. The engine choice and round cap in Settings → Providers → Web Search don't apply to this provider.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -990,27 +989,61 @@ struct SettingsView: View {
 
     // MARK: - Web Search
 
-    private var webSearchTab: some View {
-        Form {
-            Section {
-                Toggle("Web access available to the model", isOn: $webEnabled)
-                Picker("Search engine", selection: $searchEngine) {
-                    ForEach(SearchEngineChoice.allCases) { choice in
-                        Text(choice.label).tag(choice.rawValue)
-                    }
+    /// Settings card under the providers list (formerly its own tab).
+    private var webSearchSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Web Search")
+                .font(.system(size: 11, weight: .semibold))
+                .textCase(.uppercase)
+                .tracking(0.4)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 2)
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Web access available to the model")
+                    Spacer(minLength: 8)
+                    Toggle("", isOn: $webEnabled).labelsHidden()
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                Divider().padding(.leading, 14).opacity(0.7)
+                HStack {
+                    Text("Search engine")
+                    Spacer(minLength: 8)
+                    Picker("", selection: $searchEngine) {
+                        ForEach(SearchEngineChoice.allCases) { choice in
+                            Text(choice.label).tag(choice.rawValue)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
                 if let account = SearchEngineChoice(rawValue: searchEngine)?.apiKeyAccount {
+                    Divider().padding(.leading, 14).opacity(0.7)
                     SecureField("Search API Key", text: $searchKeyDraft)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
                         .onChange(of: searchKeyDraft) { _, newValue in
                             SecretStore.set(newValue, account: account)
                         }
                 }
-            } footer: {
-                Text("The model decides when to search (max 5 tool rounds).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .help("web_search + fetch_url tools. Provider-native uses OpenRouter's server-side plugin and only applies when OpenRouter is the active provider; other choices fall back to DuckDuckGo with a visible notice.")
             }
+            .background(
+                formCardBackground,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text("The model decides when to search (max 5 tool rounds).")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 2)
+                .help("web_search + fetch_url tools. Provider-native uses OpenRouter's server-side plugin and only applies when OpenRouter is the active provider; other choices fall back to DuckDuckGo with a visible notice.")
         }
     }
 
@@ -1177,14 +1210,41 @@ struct SettingsView: View {
             )
     }
 
-    // MARK: - Hotkey
+    // MARK: - Shortcuts
 
-    private var hotkeyTab: some View {
+    private var shortcutsTab: some View {
         Form {
             Section {
                 KeyboardShortcuts.Recorder("Toggle HipShot:", name: .toggleHipShot)
+            } header: {
+                Text("Global")
             } footer: {
-                Text("If ⌥Space is taken by another app, unbind it there or record a different shortcut.")
+                Text("Works from any app. If ⌥Space is taken by another app, unbind it there or record a different shortcut.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                ForEach([AppShortcut.newChat, .history, .pin, .send, .editor]) { item in
+                    ShortcutRecorder(item: item)
+                }
+            } header: {
+                Text("Chat")
+            }
+            Section {
+                ForEach([AppShortcut.find, .findNext, .findPrevious]) { item in
+                    ShortcutRecorder(item: item)
+                }
+            } header: {
+                Text("Find")
+            }
+            Section {
+                ForEach([AppShortcut.toggleTerminal, .newTab, .previousTab, .nextTab]) { item in
+                    ShortcutRecorder(item: item)
+                }
+            } header: {
+                Text("Terminal & tabs")
+            } footer: {
+                Text("These work while the panel is focused. ⌥⌘← and ⌥⌘→ always step between tabs too. Clear a field to turn its shortcut off.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

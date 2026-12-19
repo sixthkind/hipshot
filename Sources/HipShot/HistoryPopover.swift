@@ -88,7 +88,7 @@ struct HistoryPopover: View {
         .animation(shellAnimation, value: appeared)
         // ⌘F inside the popover means "search the histories": the filter field is
         // already focused on open, so this re-focuses and selects it.
-        .keyCommand("f") { filterFocusBump += 1 }
+        .keyCommand(for: .find) { filterFocusBump += 1 }
         .onAppear {
             recompute()
             selectedID = visible.first?.id
