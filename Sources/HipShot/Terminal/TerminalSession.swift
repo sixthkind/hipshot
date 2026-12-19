@@ -52,6 +52,10 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, LocalProc
         view.font = NSFont.monospacedSystemFont(ofSize: size > 0 ? CGFloat(size) : 12, weight: .regular)
         view.nativeBackgroundColor = NSColor(white: 0.05, alpha: 1)
         view.nativeForegroundColor = NSColor(white: 0.9, alpha: 1)
+        // No scroll bar: SwiftTerm's scroller is private, but it is a plain
+        // subview and the view lays out correctly with it hidden. Wheel and
+        // trackpad scrolling still work.
+        for case let scroller as NSScroller in view.subviews { scroller.isHidden = true }
         self.terminalView = view
         super.init()
         view.processDelegate = self

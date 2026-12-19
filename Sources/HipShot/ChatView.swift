@@ -651,7 +651,9 @@ struct ChatView: View {
                 }
             }
             .onChange(of: store.messages.count) { _, _ in
-                if pinnedToBottom {
+                // A message you just sent always scrolls into view, even if you
+                // had scrolled up; only incoming replies respect your position.
+                if pinnedToBottom || store.messages.last?.role == .user {
                     withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
                 } else {
                     showNewMessagesPill = true
