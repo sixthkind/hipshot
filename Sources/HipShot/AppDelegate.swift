@@ -44,6 +44,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.settingsWindow?.close()
         }
 
+        // Settings must stay in front of the panel when the style (and so the
+        // panel's level) changes while Settings is open.
+        panelController.onWindowLevelChange = { [weak self] level in
+            self?.settingsWindow?.level = level
+        }
+
         NotificationCenter.default.addObserver(
             forName: .hipshotOpenSettings, object: nil, queue: .main
         ) { [weak self] _ in
@@ -183,8 +189,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// windowDidResignKey in PanelController, not this.
     func applicationDidResignActive(_ notification: Notification) {
         guard !panelController.isPinned else { return }
-        settingsWindow?.close()
-        panelController.hide()
+        panelController.focusLeft { [weak self] in
+            // Back in front during the short wait (a click that returned here).
+            guard !NSApp.isActive else { return }
+            self?.settingsWindow?.close()
+            self?.panelController.hide()
+        }
     }
 
     /// ⌘A/⌘C/⌘V/⌘X/⌘Z are MENU key equivalents on macOS, not text-view built-ins.
@@ -247,12 +257,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.title = "HipShot Settings"
             window.contentView = NSHostingView(rootView: SettingsView(store: providerStore, shortcutStore: shortcutStore, updates: updateChecker))
             window.isReleasedWhenClosed = false
-            // The chat panel floats (.floating level); a normal-level Settings
-            // window would always open BEHIND it. Same level + orderFront wins.
-            window.level = .floating
             window.center()
             settingsWindow = window
         }
+        // The chat panel floats (.floating level; higher in the notch style);
+        // a normal-level Settings window would always open BEHIND it. Same
+        // level + orderFront wins. Set on every open, not once at creation:
+        // the panel style can change while the window lives.
+        settingsWindow?.level = panelController.windowLevel
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
     }

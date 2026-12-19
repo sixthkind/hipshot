@@ -42,6 +42,7 @@ struct SettingsView: View {
     @AppStorage("bubbleStyle") private var bubbleStyleRaw = BubbleStyle.accentTint.rawValue
     @AppStorage("streamingMode") private var streamingModeRaw = StreamingMode.perCharacter.rawValue
     @AppStorage("liquidGlass") private var liquidGlass = true
+    @AppStorage(PanelStyle.key) private var panelStyleRaw = PanelStyle.floating.rawValue
     @AppStorage("panelTint") private var panelTint = -1.0
     @AppStorage("appearance") private var appearanceRaw = AppearanceChoice.auto.rawValue
     @AppStorage(UpdateChecker.automaticChecksKey) private var automaticUpdateChecks = true
@@ -164,6 +165,20 @@ struct SettingsView: View {
                 Toggle("Check for updates automatically", isOn: $automaticUpdateChecks)
             } footer: {
                 Text("HipShot checks GitHub Releases once a day and tells you when a newer version exists. It never downloads or installs anything — updating is opening the release page and dragging the new build to Applications, same as the first time.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("Panel style", selection: $panelStyleRaw) {
+                    ForEach(PanelStyle.allCases) { style in
+                        Text(style.label).tag(style.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("Panel")
+            } footer: {
+                Text("Notch: HipShot drops down from the top of the screen, from the notch on MacBooks, as a black panel. Takes effect the next time the panel opens. Default: Floating window.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

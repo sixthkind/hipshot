@@ -21,6 +21,11 @@ struct ChatView: View {
     /// Reports the natural content height while the chat is empty, so the panel
     /// can shrink to just chrome + input.
     var onCompactHeightChange: (CGFloat) -> Void = { _ in }
+    /// Notch style, once the chat has messages: the content height the chat
+    /// wants (transcript + composer), so the panel can grow with the reply
+    /// instead of jumping to full height. `nil` means "fill the maximum" — the
+    /// large editor is open and needs the room.
+    var onFitHeightChange: (CGFloat?) -> Void = { _ in }
 
     @State private var composerModel = ComposerModel()
     @State private var draftEditorShown = false
@@ -50,34 +55,75 @@ struct ChatView: View {
     /// growing — no per-row stagger, this is a restore, not new content. False
     /// only for the frame or two between the restore and its reveal.
     @State private var transcriptRevealed = true
+    /// Latest measured transcript and composer heights, for the notch style's
+    /// grow-with-content sizing. A class on purpose: a measurement lands on
+    /// every streamed line and must not re-evaluate body.
+    @State private var fitBox = FitBox()
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var accent: Color { Theme.color(accentHex) }
 
+    /// Notch panel style (Settings › Appearance): a black island hanging from
+    /// the notch instead of the glass window. Same content either way.
+    private var notchStyle: Bool { state.notchInset > 0 }
+
     var body: some View {
-        VStack(spacing: 0) {
-            mainContent
-            if store.messages.isEmpty, !draftEditorShown {
-                Spacer(minLength: 0)
+        // Exactly the window's size, whatever the content asks for: content too
+        // wide to compress (a table, display math, an unbreakable line) is
+        // clipped inside the outline instead of widening the chat past its
+        // window. In the notch style that overflow showed as the island
+        // snapping outward when its open animation ended.
+        ExactProposalLayout {
+            VStack(spacing: 0) {
+                mainContent
+                if store.messages.isEmpty, !draftEditorShown {
+                    Spacer(minLength: 0)
+                }
+            }
+            // Notch style: keep the camera strip empty, and keep content out of the
+            // shoulders that flare into the menu bar.
+            .padding(.top, state.notchInset)
+            .padding(.horizontal, notchStyle ? NotchOutline.shoulder : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background {
+            if notchStyle {
+                Color.black
+            } else {
+                PanelGlassBackground()
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { PanelGlassBackground() }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(Theme.panelBorder(dark: scheme == .dark), lineWidth: 0.5)
-        )
+        .overlay(alignment: .top) {
+            if notchStyle { notchBand }
+        }
+        .clipShape(PanelOutline(notch: notchStyle))
+        .overlay {
+            if !notchStyle {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(Theme.panelBorder(dark: scheme == .dark), lineWidth: 0.5)
+            }
+        }
         .overlay {
             if dropTargeted {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(accent, lineWidth: 3)
-                    .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .allowsHitTesting(false)
+                if notchStyle {
+                    NotchPanelShape()
+                        .stroke(accent, lineWidth: 3)
+                        .background(accent.opacity(0.08), in: NotchPanelShape())
+                        .allowsHitTesting(false)
+                } else {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(accent, lineWidth: 3)
+                        .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .allowsHitTesting(false)
+                }
             }
         }
+        // The island is black whatever the system appearance: dark text
+        // styling keeps it readable.
+        .environment(\.colorScheme, notchStyle ? .dark : scheme)
+        .environment(\.islandStyle, notchStyle)
         // No SwiftUI min frame here: the window enforces minimums (PanelController
         // windowWillResize). A root larger than the window would render CENTERED
         // in it, clipping the pills and composer off the top/bottom edges.
@@ -95,6 +141,7 @@ struct ChatView: View {
             if store.messages.isEmpty, shown {
                 onCompactHeightChange(440)
             }
+            reportFit()
         }
         // Lives on the root, not in transcriptZone: restoring into an EMPTY panel
         // builds that subtree fresh, and .onChange never fires on first appearance.
@@ -114,14 +161,35 @@ struct ChatView: View {
         }
     }
 
+    /// The window-drag surface behind the pills. The notch style is pinned to
+    /// the notch, so it has none.
+    @ViewBuilder
+    private var dragStrip: some View {
+        if !notchStyle { WindowDragStrip() }
+    }
+
+    /// Tells the panel how tall the chat wants to be (notch style, with
+    /// messages). The large editor fills the maximum, so it asks for `nil`.
+    private func reportFit() {
+        guard notchStyle, !store.messages.isEmpty else { return }
+        if draftEditorShown {
+            onFitHeightChange(nil)
+        } else if fitBox.transcript > 0, fitBox.composer > 0 {
+            onFitHeightChange(fitBox.transcript + fitBox.composer)
+        }
+    }
+
     private var mainContent: some View {
         VStack(spacing: 0) {
             // The ⌘E editor keeps the header pills visible (4d); only the
-            // transcript hides while it's open.
+            // transcript hides while it's open. Notch style: the pills live
+            // in the band beside the notch instead.
             if store.messages.isEmpty || draftEditorShown {
-                pillsRow
-                    .padding(12)
-                    .background(WindowDragStrip())
+                if !notchStyle {
+                    pillsRow
+                        .padding(12)
+                        .background(dragStrip)
+                }
             } else {
                 transcriptZone
             }
@@ -137,6 +205,15 @@ struct ChatView: View {
                 onFocusRequest: { state.focusBump += 1 },
                 onClose: onClose
             )
+            .background(
+                GeometryReader { geometry in
+                    Color.clear.preference(key: ComposerHeightKey.self, value: geometry.size.height)
+                }
+            )
+            .onPreferenceChange(ComposerHeightKey.self) { height in
+                fitBox.composer = height
+                reportFit()
+            }
         }
         .background(
             GeometryReader { geometry in
@@ -156,9 +233,9 @@ struct ChatView: View {
     // cluster is fixedSize — it never compresses (4a).
     private var pillsRow: some View {
         HStack(spacing: 10) {
-            modelPill
+            modelPill(compact: false)
             Spacer(minLength: 0)
-            actionPill
+            actionPill(compact: false)
                 .fixedSize()
         }
         .background(
@@ -172,12 +249,14 @@ struct ChatView: View {
     // Delta 5 (7c): a cascading provider→model→effort popover, not a Menu.
     // Effort appears only for models with explicit capability metadata; browsing
     // any lane must not switch what the next message uses until a row commits.
-    private var modelPill: some View {
+    /// `compact`: the notch band's pill — model name only, slimmer, capped by
+    /// the band rather than the header row.
+    private func modelPill(compact: Bool) -> some View {
         Button {
             switcherShown.toggle()
         } label: {
             HStack(spacing: 4) {
-                Text(switcherLabel)
+                Text(compact ? switcherShortLabel : switcherLabel)
                     .font(.system(size: 11.5, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -185,29 +264,37 @@ struct ChatView: View {
                     .font(.system(size: 8, weight: .semibold))
                     .layoutPriority(1)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(compact && (modelPillHovered || switcherShown) ? .primary : .secondary)
             .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .padding(.vertical, compact ? 4 : 6)
             // Whole pill is clickable — plain-style controls only hit-test
             // opaque pixels without an explicit content shape.
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .help(compact
+              ? "\(switcherLabel) — click to switch; applies to your next message"
+              : "Switch provider & model — applies to your next message")
         .fixedSize(horizontal: false, vertical: true)
-        .pillBackground(hovered: modelPillHovered, pressed: switcherShown)
+        // The notch band's pills have no capsule backing: hover and the open
+        // switcher read through the label brightening instead.
+        .modifier(OptionalPillBackground(
+            enabled: !compact, hovered: modelPillHovered, pressed: switcherShown
+        ))
         .onHover { modelPillHovered = $0 }
         .popover(isPresented: $switcherShown, arrowEdge: .bottom) {
             ProviderSwitcher(store: providerStore)
         }
         // Invisible cap: the visible pill hugs its content, but never exceeds
-        // 46% of the header row (the label truncates instead).
-        .frame(maxWidth: max(headerWidth * 0.46, 140), alignment: .leading)
+        // 46% of the header row (the label truncates instead). The notch band
+        // caps the compact pill itself.
+        .frame(maxWidth: compact ? .infinity : max(headerWidth * 0.46, 140), alignment: .leading)
     }
 
     // Icon grid (4b): 14pt symbols in fixed 20×20 slots, 8pt gap, 4×8 padding
     // ≙ 28pt capsule height; active states are plain circular fills over the
     // slot — no negative margins.
-    private var actionPill: some View {
+    private func actionPill(compact: Bool) -> some View {
         HStack(spacing: 8) {
             Button {
                 historyShown.toggle()
@@ -250,11 +337,44 @@ struct ChatView: View {
             .help(state.pinned ? "Unpin — hide when clicking away (⌘P)" : "Keep on top (⌘P)")
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: state.pinned)
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(compact && actionPillHovered ? .primary : .secondary)
         .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .pillBackground(hovered: actionPillHovered)
+        .padding(.vertical, compact ? 2 : 4)
+        .modifier(OptionalPillBackground(enabled: !compact, hovered: actionPillHovered, pressed: false))
         .onHover { actionPillHovered = $0 }
+    }
+
+    /// The notch band's model pill: the model alone. The provider and effort
+    /// are in its tooltip and at the top of the switcher.
+    private var switcherShortLabel: String {
+        guard let provider = providerStore.selectedProvider,
+              providerStore.hasSetupEvidence(provider) else { return "Set up a provider…" }
+        let model = providerStore.currentModel
+        return model.isEmpty ? "no model" : model
+    }
+
+    /// Notch style's header: the model pill left of the notch, the action pill
+    /// right of it, in the band level with the camera. The panel is centered
+    /// on the notch, so each side gets half of what the notch leaves.
+    private var notchBand: some View {
+        GeometryReader { geometry in
+            let side = max(0, (geometry.size.width - state.notchWidth) / 2 - NotchOutline.shoulder)
+            HStack(spacing: 0) {
+                modelPill(compact: true)
+                    .padding(.leading, 12)
+                    .padding(.trailing, 8)
+                    .frame(width: side, alignment: .leading)
+                Spacer(minLength: 0)
+                actionPill(compact: true)
+                    .fixedSize()
+                    .padding(.trailing, 12)
+                    .padding(.leading, 8)
+                    .frame(width: side, alignment: .trailing)
+            }
+            .padding(.horizontal, NotchOutline.shoulder)
+            .frame(width: geometry.size.width, height: state.notchInset)
+        }
+        .frame(height: state.notchInset)
     }
 
     private var switcherLabel: String {
@@ -361,9 +481,27 @@ struct ChatView: View {
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
-                    .padding(.top, 56)
+                    // Room for the pills the transcript scrolls under. Notch
+                    // style has them in the band above.
+                    .padding(.top, notchStyle ? 12 : 56)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                    // No extra bottom inset: the composer has its own top
+                    // padding, and the last row already ends in the footer's
+                    // slot and the scroll anchor's row gap.
+                    .padding(.bottom, 0)
+                    // The rows' full natural height, paddings included, for
+                    // the notch style to size the panel to its content.
+                    .background(
+                        GeometryReader { geometry in
+                            Color.clear.preference(
+                                key: TranscriptContentHeightKey.self, value: geometry.size.height
+                            )
+                        }
+                    )
+                    .onPreferenceChange(TranscriptContentHeightKey.self) { height in
+                        fitBox.transcript = height
+                        reportFit()
+                    }
                     // 5d: the restore reveal. Opacity/offset on the group only —
                     // it cannot change any row's metrics, so nothing re-measures.
                     .opacity(transcriptRevealed ? 1 : 0)
@@ -379,13 +517,15 @@ struct ChatView: View {
             .mask(topFade)
             .overlay(alignment: .top) {
                 VStack(spacing: 0) {
-                    pillsRow
-                        .padding(.horizontal, 12)
-                        .padding(.top, 12)
-                        // The bar tucks up under the pills (5a): the row's bottom
-                        // inset drops to 4 while it's open.
-                        .padding(.bottom, findShown ? 4 : 12)
-                        .background(WindowDragStrip())
+                    if !notchStyle {
+                        pillsRow
+                            .padding(.horizontal, 12)
+                            .padding(.top, 12)
+                            // The bar tucks up under the pills (5a): the row's bottom
+                            // inset drops to 4 while it's open.
+                            .padding(.bottom, findShown ? 4 : 12)
+                            .background(dragStrip)
+                    }
                     if findShown {
                         findBar(matchCount: hits.count)
                             .padding(.horizontal, 12)
@@ -589,7 +729,7 @@ struct ChatView: View {
     private var topFade: some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: 44)
+                .frame(height: notchStyle && !findShown ? 16 : 44)
             Color.black
         }
     }
@@ -666,6 +806,26 @@ private struct ContentHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
     }
+}
+
+private struct TranscriptContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct ComposerHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// The notch style's measured content heights (see `ChatView.fitBox`).
+final class FitBox {
+    var transcript: CGFloat = 0
+    var composer: CGFloat = 0
 }
 
 private struct TranscriptWidthKey: PreferenceKey {
@@ -1199,6 +1359,26 @@ private struct ElapsedLabel: View {
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.tertiary)
             }
+        }
+    }
+}
+
+/// Sizes itself to exactly what it is offered and offers exactly that to its
+/// content, so a child that can't compress overflows (and is clipped by the
+/// caller) instead of making this view larger than its window.
+struct ExactProposalLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // Only an unspecified dimension needs the content's own answer.
+        guard proposal.width == nil || proposal.height == nil else {
+            return CGSize(width: proposal.width!, height: proposal.height!)
+        }
+        let ideal = subviews.first?.sizeThatFits(proposal) ?? .zero
+        return CGSize(width: proposal.width ?? ideal.width, height: proposal.height ?? ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
         }
     }
 }

@@ -18,7 +18,9 @@ final class FloatingPanel: NSPanel {
 
         isFloatingPanel = true
         level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // Stationary: a desktop change (three-finger swipe) must not sweep the
+        // panel along; with OverlaySpace it stays put like the menu bar.
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         // Dragging is confined to the top pill strip (WindowDragStrip in
@@ -35,6 +37,25 @@ final class FloatingPanel: NSPanel {
         animationBehavior = .none
         isReleasedWhenClosed = false
 
+        standardWindowButton(.closeButton)?.isHidden = true
+        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.zoomButton)?.isHidden = true
+    }
+
+    /// Notch style: the panel's top edge sits at the very top of the screen,
+    /// over the menu bar. AppKit pushes titled windows below the menu bar
+    /// unless this skips the constraint.
+    var allowsAboveMenuBar = false
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        allowsAboveMenuBar ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+
+    /// Turns edge resizing on or off. Changing the style mask can rebuild the
+    /// hidden titlebar, so the traffic lights are hidden again after it.
+    func setResizable(_ resizable: Bool) {
+        guard styleMask.contains(.resizable) != resizable else { return }
+        if resizable { styleMask.insert(.resizable) } else { styleMask.remove(.resizable) }
         standardWindowButton(.closeButton)?.isHidden = true
         standardWindowButton(.miniaturizeButton)?.isHidden = true
         standardWindowButton(.zoomButton)?.isHidden = true
