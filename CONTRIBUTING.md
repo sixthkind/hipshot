@@ -14,7 +14,9 @@ Resources/               Info.plist, app icon (AppIcon.icns, from icon.png), men
 Tools/                   fake app-server fixtures used by the smoke harnesses
 ```
 
-The menu bar glyph is drawn in code from that SVG's outline (`MenuBarIcon.swift`), not loaded from a catalog: SwiftPM's native build copies an `.xcassets` without compiling it. If the glyph changes, regenerate the point list there.
+To change the app icon, replace `Resources/icon.png` (1024×1024) and run `Resources/make-icns.sh`; it rebuilds `AppIcon.icns` with `sips` and `iconutil`.
+
+The menu bar glyph is drawn in code from the outline in `Resources/hipshot.symbol.svg` (`MenuBarIcon.swift`), not loaded from a catalog: SwiftPM's native build copies an `.xcassets` without compiling it. If the glyph changes, regenerate the point list there.
 
 In-panel shortcuts (`AppShortcut` in `Shortcuts.swift`) are stored in our own defaults keys and recorded with `ShortcutRecorder`. Don't declare them as `KeyboardShortcuts.Name`s: that library registers every named shortcut as a system-wide hotkey, which swallows ⌘N, ⌘T and friends from every app. Only the global toggle uses it.
 
