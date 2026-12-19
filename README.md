@@ -4,6 +4,8 @@
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-blue)
 ![Latest release](https://img.shields.io/github/v/release/sixthkind/hipshot)
 
+<img src="Resources/icon.png" alt="Resources icon" width="150"/>
+
 HipShot is a small macOS panel for quick AI chats and a terminal, one hotkey away. It's meant for short, often throwaway conversations that don't need a frontier model, so it works well with lighter, locally run ones.
 
 Press a global hotkey (default **⌥Space**) and the panel appears with the input already focused. Pin it to keep a conversation on screen as a reference while you work.
@@ -27,9 +29,16 @@ Press a global hotkey (default **⌥Space**) and the panel appears with the inpu
 
 ## Install
 
-Download the latest `HipShot-x.y.z.dmg` from [Releases](https://github.com/sixthkind/hipshot/releases), open it, and drag HipShot to Applications. Releases are Developer-ID signed and notarized, so macOS opens them without any Gatekeeper warning.
+Download the latest `HipShot-x.y.z.dmg` from [Releases](https://github.com/sixthkind/hipshot/releases), open it, and drag HipShot to Applications.
 
-Requires **macOS 14 or later**. The liquid-glass backdrop needs macOS 26; older systems get a solid panel.
+The app is signed ad-hoc and **not notarized** (there is no paid Apple Developer account behind it), so macOS blocks the first launch with a "cannot be opened" or "could not verify" warning. This is a one-time step, and you only need one of these:
+
+- Open **System Settings › Privacy & Security**, scroll to the message about HipShot, and click **Open Anyway**. (Right-click › Open no longer bypasses the warning on current macOS.)
+- Or run `xattr -dr com.apple.quarantine /Applications/HipShot.app` in Terminal, then open the app as normal.
+
+Each release publishes a `.sha256` file next to the DMG. To check your download, run `shasum -a 256 -c HipShot-x.y.z.dmg.sha256` in the folder it's in. If you would rather not bypass the warning at all, [build from source](#build-from-source): a build you make yourself opens without it.
+
+Requires **macOS 14 or later** on **Apple Silicon** (the releases are arm64-only; Intel Macs can build from source). The liquid-glass backdrop needs macOS 26; older systems get a solid panel.
 
 ## Build from source
 
@@ -42,7 +51,7 @@ cd hipshot
 open dist/HipShot.app
 ```
 
-`./build.sh debug` builds the debug configuration. The script wraps the SwiftPM binary in an app bundle and ad-hoc signs it by default — fine for a build you made yourself, and you can point `HIPSHOT_SIGN_IDENTITY` at your own certificate instead. `./release.sh` is the release path — it signs with a Developer ID, notarizes and staples both the app and the disk image; that one only works with my certificate.
+`./build.sh debug` builds the debug configuration. The script wraps the SwiftPM binary in an app bundle and ad-hoc signs it by default — fine for a build you made yourself, and you can point `HIPSHOT_SIGN_IDENTITY` at your own certificate instead. `./release-adhoc.sh` is the release path: it makes the ad-hoc signed `dist/HipShot-x.y.z.dmg` and its `.sha256` that go on GitHub Releases (see [docs/RELEASING.md](docs/RELEASING.md)). `./release.sh` is the alternative for someone with a paid Developer ID: it signs, notarizes and staples both the app and the disk image, using their certificate and notarytool profile.
 
 There is no Xcode project — it's plain SwiftPM (`Package.swift`) plus `build.sh`.
 

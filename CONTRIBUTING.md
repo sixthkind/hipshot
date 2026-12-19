@@ -4,7 +4,7 @@ HipShot is built for personal use and shared as-is, so there is no roadmap and n
 
 ## Layout
 
-Plain SwiftPM, no Xcode project. `Package.swift` builds a single executable target; `build.sh` wraps the binary in an app bundle (`LSUIElement`, ad-hoc signed) and `release.sh` does the Developer-ID + notarization path.
+Plain SwiftPM, no Xcode project. `Package.swift` builds a single executable target; `build.sh` wraps the binary in an app bundle (`LSUIElement`, ad-hoc signed) and `release-adhoc.sh` makes the ad-hoc signed release DMG, and `release.sh` is the Developer-ID + notarization path for anyone with a paid account.
 
 ```
 Sources/HipShot/           AppKit shell, SwiftUI views, Theme
@@ -71,4 +71,6 @@ Responsiveness is a hard requirement, and several obvious-looking changes break 
 
 ## Releasing
 
-`./release.sh` builds, signs with a Developer ID, notarizes and staples both the app and the disk image, then verifies it as Gatekeeper would. It needs a stored notarytool profile (see the header comment in the script) and only works with my certificate.
+Releases are ad-hoc signed, not notarized: `./release-adhoc.sh` builds, packages `dist/HipShot-<version>.dmg` and writes its `.sha256`. The steps, including the tag naming the in-app update checker depends on, are in [docs/RELEASING.md](docs/RELEASING.md).
+
+`./release.sh` is the notarized path. It signs with a Developer ID, notarizes and staples the app and the disk image, then verifies them as Gatekeeper would. It needs a paid Apple Developer account and a stored notarytool profile; the identity and profile defaults at the top of the script belong to the original author, so override them with `HIPSHOT_SIGN_IDENTITY` and `HIPSHOT_NOTARY_PROFILE`.
