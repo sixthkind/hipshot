@@ -13,7 +13,7 @@ struct TerminalTabBar: View {
         HStack(spacing: 4) {
             ForEach(store.sessions) { session in
                 TerminalTab(
-                    label: session.title.isEmpty ? session.folderName : session.title,
+                    label: session.tabLabel,
                     ended: session.state != .running,
                     active: session.id == store.active?.id && !store.showingPicker,
                     onSelect: { onSelect(session) },

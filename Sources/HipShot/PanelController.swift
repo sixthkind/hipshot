@@ -10,6 +10,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private let shortcutStore: ShortcutStore
     let chatStore: ChatStore // internal for the sizing smoke harness
     private var cancellables: Set<AnyCancellable> = []
+    private var shortcutMonitor: Any?
     private var isHiding = false
     /// Last content height reported by the compact (no messages) layout, kept
     /// per style: the floating layout is pills + composer, the notch layout is
@@ -234,15 +235,42 @@ final class PanelController: NSObject, NSWindowDelegate {
         // min/max constraints to zero during layout, so contentMinSize writes
         // are silently discarded once the content view is attached.
         panel.delegate = self
-        panel.onTerminalShortcut = { [weak self] shortcut in
-            guard let self, UserDefaults.standard.bool(forKey: "terminalEnabled") else { return false }
+        // The panel's key-equivalent path misses ⇧⌘[ and ⇧⌘] on a real keyboard
+        // (⌥⌘←/→ and ⌘T arrive there fine), so something upstream consumes
+        // them. A local monitor sees the event before any of that.
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.panel,
+                  let shortcut = FloatingPanel.shortcut(for: event),
+                  self.panel.onShortcut?(shortcut) == true else { return event }
+            return nil
+        }
+        panel.onShortcut = { [weak self] shortcut in
+            guard let self else { return false }
+            let terminalOn = UserDefaults.standard.bool(forKey: "terminalEnabled")
+            let terminals = TerminalSessionStore.shared
             switch shortcut {
             case .newTab:
                 // Terminal mode only; in chat ⌘T is not ours.
-                guard self.state.mode == .terminal else { return false }
-                TerminalSessionStore.shared.newSession()
+                guard terminalOn, self.state.mode == .terminal else { return false }
+                terminals.newSession()
             case .toggleMode:
+                guard terminalOn else { return false }
                 self.state.mode = self.state.mode == .terminal ? .chat : .terminal
+            case .previous, .next:
+                let delta = shortcut == .next ? 1 : -1
+                if self.state.mode == .terminal {
+                    guard terminalOn else { return false }
+                    // Tabs wrap around, like Terminal and Safari.
+                    let sessions = terminals.sessions
+                    if sessions.count > 1, let index = sessions.firstIndex(where: { $0.id == terminals.active?.id }) {
+                        terminals.select(sessions[(index + delta + sessions.count) % sessions.count])
+                    }
+                } else {
+                    // Chat: left goes back in time (an older conversation),
+                    // right forward (a newer one). History is newest-first,
+                    // so older is +1.
+                    self.chatStore.stepConversation(-delta)
+                }
             }
             self.state.focusBump += 1
             return true

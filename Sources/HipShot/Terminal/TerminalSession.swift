@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftTerm
 
 /// One terminal: the user's login shell running on a pty in a chosen folder.
@@ -25,13 +26,26 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, LocalProc
     static let fontSizeKey = "terminalFontSize"
     static let shellKey = "terminalShell"
 
-    /// The folder's name: stable, unlike the title a busy program keeps rewriting.
+    /// Where the shell is NOW (it follows `cd`), starting at `folder`.
+    @Published private(set) var currentFolder: URL
+    private var folderTimer: Timer?
+
+    /// The current folder's own name, not its path: `…/projects/working` reads
+    /// "working". The home folder reads "~", like Terminal.
     var folderName: String {
-        folder.path == NSHomeDirectory() ? "~" : folder.lastPathComponent
+        currentFolder.path == NSHomeDirectory() ? "~" : currentFolder.lastPathComponent
+    }
+
+    /// The tab's label: what a running program titles the terminal (an agent
+    /// does), and until it does, the current folder.
+    var tabLabel: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? folderName : trimmed
     }
 
     init(folder: URL, startCommand: String?) {
         self.folder = folder
+        self.currentFolder = folder
         self.startCommand = startCommand
         let size = UserDefaults.standard.double(forKey: Self.fontSizeKey)
         let view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
@@ -42,9 +56,30 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, LocalProc
         super.init()
         view.processDelegate = self
         start()
+        // The shell's working directory is read from the OS once a second
+        // (a cheap syscall): shells only report it themselves with extra setup.
+        folderTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.refreshFolder()
+        }
+    }
+
+    /// The shell process's current directory, via proc_pidinfo.
+    private func refreshFolder() {
+        let pid = terminalView.process.shellPid
+        guard pid > 0, state == .running else { return }
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return }
+        let path = withUnsafePointer(to: &info.pvi_cdir.vip_path) {
+            $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+        }
+        guard !path.isEmpty, path != currentFolder.path else { return }
+        currentFolder = URL(fileURLWithPath: path)
+        onChange?()
     }
 
     deinit {
+        folderTimer?.invalidate()
         // No delayed escalation from here: a closure holding a weak reference
         // to an object that is being freed is a runtime trap. `close` has
         // already hung the process up (and scheduled the SIGKILL) by now.
@@ -117,6 +152,7 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, LocalProc
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
+        folderTimer?.invalidate()
         state = .exited(exitCode)
         onChange?()
     }

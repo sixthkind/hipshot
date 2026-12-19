@@ -96,6 +96,7 @@ Secrets are a plain JSON file, not the Keychain: builds from source are ad-hoc s
 | ⌘P | pin the panel open |
 | ⇧⌘T | switch between chat and terminal (when enabled) |
 | ⌘T / ⌘W | new / close terminal tab (in terminal mode) |
+| ⇧⌘[ / ⇧⌘] (or ⌥⌘← / ⌥⌘→) | previous / next terminal tab, or in chat back / forward in time through your conversation history |
 | ⌘, | Settings |
 | ↩ / ⇧↩ | send / newline |
 | ↑ / ↓ | recall prompts you've sent (empty composer only) |
