@@ -67,6 +67,8 @@ final class ChatStore: ObservableObject {
     /// the transcript's one-group reveal. Both need to fire before `messages`
     /// changes, so `adopt` sets them first.
     @Published private(set) var restoreTick = 0
+    /// Bumped whenever the user sends a message, so the transcript can bring it into view.
+    @Published private(set) var sendTick = 0
     /// Whether that restore landed in an empty panel (which is about to grow) or
     /// replaced a conversation already on screen (crossfade in place).
     private(set) var restoredIntoEmptyPanel = false
@@ -215,6 +217,7 @@ final class ChatStore: ObservableObject {
             let input = String(body.dropFirst(name.count)).trimmingCharacters(in: .whitespaces)
             guard let shortcut = shortcutStore.match(name: name) else {
                 messages.append(ChatMessage(role: .user, text: text))
+                sendTick += 1
                 messages.append(ChatMessage(
                     role: .error,
                     text: "Unknown shortcut “/\(name)”. Define it in Settings → Slash Commands, or escape the leading slash."
@@ -226,6 +229,7 @@ final class ChatStore: ObservableObject {
         }
 
         messages.append(ChatMessage(role: .user, text: text, wireText: wireText, attachments: attachments))
+        sendTick += 1
 
         // Explicit-warning policy: catch misconfiguration up front, with a pointer to
         // the fix, rather than surfacing an opaque HTTP failure.

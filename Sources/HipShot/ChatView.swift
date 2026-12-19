@@ -651,9 +651,7 @@ struct ChatView: View {
                 }
             }
             .onChange(of: store.messages.count) { _, _ in
-                // A message you just sent always scrolls into view, even if you
-                // had scrolled up; only incoming replies respect your position.
-                if pinnedToBottom || store.messages.last?.role == .user {
+                if pinnedToBottom {
                     withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
                 } else {
                     showNewMessagesPill = true
@@ -661,6 +659,18 @@ struct ChatView: View {
             }
             .onChange(of: pinnedToBottom) { _, pinned in
                 if pinned { showNewMessagesPill = false }
+            }
+            // A message you just sent always scrolls into view, even if you had
+            // scrolled up (only incoming replies respect your position). Re-pin
+            // so the reply that follows keeps following. The scroll waits for
+            // the new row's layout, then repeats once for rows that settle late.
+            .onChange(of: store.sendTick) { _, _ in
+                pinnedToBottom = true
+                showNewMessagesPill = false
+                DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
             }
             // Pre-scroll a restored transcript to the bottom while it is still
             // invisible, so the reveal shows the end of the conversation with no
