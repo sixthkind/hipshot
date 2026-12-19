@@ -19,9 +19,10 @@ struct TerminalModeView: View {
             // A different session is a different view, never a re-pointed one.
             .id(session.id)
         } else {
-            // A plain shell: opening terminal mode just starts one, in the
-            // home folder, like opening Terminal on macOS.
-            Color.clear.onAppear { store.ensureSession() }
+            // Plain-shell mode between sessions (the shell is started when the
+            // panel enters terminal mode, not from here: a view's onAppear can
+            // fire while the view is already on its way out).
+            Color.clear
         }
     }
 }
@@ -58,7 +59,6 @@ private struct TerminalSessionView: View {
         // the resize grip along its bottom edge.
         .padding(.horizontal, 10)
         .padding(.bottom, notchStyle ? 16 : 10)
-        .padding(.top, notchStyle ? 6 : 0)
     }
 }
 
@@ -219,57 +219,5 @@ private struct TerminalPicker: View {
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url { folder = url }
         onFocusRequest()
-    }
-}
-
-// MARK: - Sessions popover
-
-/// The header pill's popover: switch between sessions, close one, start another.
-struct TerminalSessionsPopover: View {
-    @ObservedObject var store: TerminalSessionStore
-    var dismiss: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(store.sessions) { session in
-                HStack(spacing: 6) {
-                    Button {
-                        store.activeID = session.id
-                        store.showingPicker = false
-                        dismiss()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(session.folderName).font(.system(size: 12, weight: .medium))
-                            Text(session.state == .running ? (session.title.isEmpty ? session.folder.path : session.title) : "Ended")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    if session.id == store.active?.id {
-                        Image(systemName: "checkmark").font(.system(size: 10))
-                    }
-                    Button { store.close(session) } label: {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Close this session")
-                }
-                .padding(.vertical, 4)
-            }
-            if !store.sessions.isEmpty { Divider().padding(.vertical, 2) }
-            Button {
-                store.newSession()
-                dismiss()
-            } label: {
-                Label("New terminal", systemImage: "plus").font(.system(size: 12))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(12)
-        .frame(width: 260)
     }
 }

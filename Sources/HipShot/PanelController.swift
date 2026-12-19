@@ -187,9 +187,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         // returns to the compact one.
         state.modeChanged
             .sink { [weak self] _ in
-                guard let self, self.chatStore.messages.isEmpty else { return }
-                self.emptinessChanged(self.state.mode == .chat)
+                guard let self else { return }
+                // Opening terminal mode in plain-shell mode starts a shell in
+                // the home folder, like opening Terminal on macOS.
+                if self.state.mode == .terminal { TerminalSessionStore.shared.ensureSession() }
                 self.panel.attachablePasteEnabled = self.state.mode == .chat
+                guard self.chatStore.messages.isEmpty else { return }
+                self.emptinessChanged(self.state.mode == .chat)
             }
             .store(in: &cancellables)
 
@@ -230,6 +234,19 @@ final class PanelController: NSObject, NSWindowDelegate {
         // min/max constraints to zero during layout, so contentMinSize writes
         // are silently discarded once the content view is attached.
         panel.delegate = self
+        panel.onTerminalShortcut = { [weak self] shortcut in
+            guard let self, UserDefaults.standard.bool(forKey: "terminalEnabled") else { return false }
+            switch shortcut {
+            case .newTab:
+                // Terminal mode only; in chat ⌘T is not ours.
+                guard self.state.mode == .terminal else { return false }
+                TerminalSessionStore.shared.newSession()
+            case .toggleMode:
+                self.state.mode = self.state.mode == .terminal ? .chat : .terminal
+            }
+            self.state.focusBump += 1
+            return true
+        }
         panel.onCancel = { [weak self] in
             guard let self else { return }
             // Esc belongs to the program in the terminal.

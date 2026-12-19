@@ -44,7 +44,16 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, LocalProc
         start()
     }
 
-    deinit { terminate() }
+    deinit {
+        // No delayed escalation from here: a closure holding a weak reference
+        // to an object that is being freed is a runtime trap. `close` has
+        // already hung the process up (and scheduled the SIGKILL) by now.
+        guard state == .running else { return }
+        let pid = terminalView.process.shellPid
+        guard pid > 0 else { return }
+        kill(-pid, SIGHUP)
+        kill(pid, SIGHUP)
+    }
 
     /// The shell to run: the Settings override if it is executable, else $SHELL.
     static func shellPath() -> String {

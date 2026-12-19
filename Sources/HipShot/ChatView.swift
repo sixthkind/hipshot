@@ -89,7 +89,6 @@ struct ChatView: View {
     /// measurement lands on every streamed line and must not re-evaluate body.
     @State private var fitBox = FitBox()
     @AppStorage("terminalEnabled") private var terminalEnabled = false
-    @State private var sessionsShown = false
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -229,6 +228,15 @@ struct ChatView: View {
                     .padding(12)
                     .background(dragStrip)
             }
+            if !terminals.sessions.isEmpty {
+                TerminalTabBar(
+                    store: terminals,
+                    notchStyle: notchStyle,
+                    onSelect: { terminals.select($0); state.focusBump += 1 },
+                    onClose: { closeTerminalTab($0) },
+                    onNew: { terminals.newSession(); state.focusBump += 1 }
+                )
+            }
             TerminalModeView(
                 store: terminals,
                 notchStyle: notchStyle,
@@ -236,6 +244,19 @@ struct ChatView: View {
                 onFocusRequest: { state.focusBump += 1 }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// Closes a tab; closing the last one leaves terminal mode.
+    private func closeTerminalTab(_ session: TerminalSession) {
+        // Leave terminal mode BEFORE the last session goes: an empty terminal
+        // mode would start a fresh shell for itself.
+        if terminals.sessions.count <= 1 {
+            state.mode = .chat
+            terminals.close(session)
+        } else {
+            terminals.close(session)
+            state.focusBump += 1
         }
     }
 
@@ -336,44 +357,10 @@ struct ChatView: View {
     /// switcher in terminal mode.
     @ViewBuilder
     private func leadingPill(compact: Bool) -> some View {
-        if state.mode == .terminal {
-            terminalPill(compact: compact)
-        } else {
+        // Terminal mode: the tab bar below replaces the header's left pill.
+        if state.mode == .chat {
             modelPill(compact: compact)
         }
-    }
-
-    private func terminalPill(compact: Bool) -> some View {
-        Button {
-            sessionsShown.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "terminal")
-                    .font(.system(size: 10, weight: .medium))
-                Text(terminals.active?.folderName ?? "New terminal")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .layoutPriority(1)
-            }
-            .foregroundStyle(compact && (modelPillHovered || sessionsShown) ? .primary : .secondary)
-            .padding(.horizontal, 11)
-            .padding(.vertical, compact ? 4 : 6)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .help("Terminal sessions")
-        .fixedSize(horizontal: false, vertical: true)
-        .modifier(OptionalPillBackground(
-            enabled: !compact, hovered: modelPillHovered, pressed: sessionsShown
-        ))
-        .onHover { modelPillHovered = $0 }
-        .popover(isPresented: $sessionsShown, arrowEdge: .bottom) {
-            TerminalSessionsPopover(store: terminals) { sessionsShown = false }
-        }
-        .frame(maxWidth: compact ? .infinity : max(headerWidth * 0.46, 140), alignment: .leading)
     }
 
     // Delta 5 (7c): a cascading provider→model→effort popover, not a Menu.
@@ -470,7 +457,6 @@ struct ChatView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut("t", modifiers: [.command, .shift])
                 .help(state.mode == .terminal ? "Back to chat (⇧⌘T)" : "Terminal (⇧⌘T)")
             }
             Button {

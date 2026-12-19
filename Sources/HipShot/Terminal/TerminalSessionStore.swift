@@ -59,6 +59,16 @@ final class TerminalSessionStore: ObservableObject {
         activeID = fresh.id
     }
 
+    /// Makes `session` the visible tab (and leaves the new-terminal picker).
+    func select(_ session: TerminalSession) {
+        activeID = session.id
+        showingPicker = false
+    }
+
+    func closeActive() {
+        if let session = active { close(session) }
+    }
+
     func close(_ session: TerminalSession) {
         session.terminate()
         sessions.removeAll { $0.id == session.id }

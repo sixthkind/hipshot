@@ -81,7 +81,7 @@ Local models need no key at all: run Ollama and pick its preset, or point a cust
 | Conversations | `~/Library/Application Support/HipShot/conversations/*.json` |
 
 Secrets are a plain JSON file, not the Keychain: builds from source are ad-hoc signed, so every rebuild changes the binary identity, and macOS would then demand the login-keychain password on every launch. The file matches the trust model of the `.env` the keys usually come from.
-- **Terminal mode** (off by default; turn it on in Settings › Terminal) — a real terminal in the panel, in both styles, for Claude Code, Codex, opencode or anything else you run in a shell. A new terminal is a plain shell in your home folder; an optional quick-start mode instead asks for a folder (recent ones are remembered) and offers buttons that type a command such as `claude` into the new shell. ⇧⌘T switches between chat and terminal. Sessions keep running while the panel is hidden, and end when you close them or quit HipShot. It runs with your own privileges, exactly like Terminal.app; HipShot stores nothing it prints. Built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
+- **Terminal mode** (off by default; turn it on in Settings › Terminal) — a real terminal in the panel, in both styles, for Claude Code, Codex, opencode or anything else you run in a shell. A new terminal is a plain shell in your home folder; an optional quick-start mode instead asks for a folder (recent ones are remembered) and offers buttons that type a command such as `claude` into the new shell. ⇧⌘T switches between chat and terminal, and terminals open as tabs (⌘T new, ⌘W close). Sessions keep running while the panel is hidden, and end when you close them or quit HipShot. It runs with your own privileges, exactly like Terminal.app; HipShot stores nothing it prints. Built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
 
 ## Keyboard shortcuts
 
@@ -95,6 +95,7 @@ Secrets are a plain JSON file, not the Keychain: builds from source are ad-hoc s
 | ⌘E | large draft editor (⌘↩ sends) |
 | ⌘P | pin the panel open |
 | ⇧⌘T | switch between chat and terminal (when enabled) |
+| ⌘T / ⌘W | new / close terminal tab (in terminal mode) |
 | ⌘, | Settings |
 | ↩ / ⇧↩ | send / newline |
 | ↑ / ↓ | recall prompts you've sent (empty composer only) |

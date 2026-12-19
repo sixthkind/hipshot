@@ -65,6 +65,12 @@ final class FloatingPanel: NSPanel {
     /// the pasteboard.
     var attachablePasteEnabled = true
 
+    /// ⌘T / ⇧⌘T, matched on EXACT modifiers here rather than as SwiftUI
+    /// shortcuts: SwiftUI fired ⇧⌘T's button for a plain ⌘T. Returns whether
+    /// the shortcut was used.
+    var onTerminalShortcut: ((TerminalShortcut) -> Bool)?
+    enum TerminalShortcut { case newTab, toggleMode }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -76,6 +82,11 @@ final class FloatingPanel: NSPanel {
     /// Must run here, before the Edit menu's Paste equivalent fires — otherwise
     /// `paste:` would insert file paths as text into the field editor.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.charactersIgnoringModifiers?.lowercased() == "t", let onTerminalShortcut {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags == .command, onTerminalShortcut(.newTab) { return true }
+            if flags == [.command, .shift], onTerminalShortcut(.toggleMode) { return true }
+        }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers?.lowercased() == "v",
            attachablePasteEnabled,
