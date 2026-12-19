@@ -7,11 +7,16 @@ HipShot is built for personal use and shared as-is, so there is no roadmap and n
 Plain SwiftPM, no Xcode project. `Package.swift` builds a single executable target; `build.sh` wraps the binary in an app bundle (`LSUIElement`, ad-hoc signed) and `release.sh` does the Developer-ID + notarization path.
 
 ```
-Sources/HipShot/         AppKit shell, SwiftUI views, Theme
-Sources/HipShot/Chat/    providers, streaming clients, stores, web tools
-Resources/               Info.plist, app icon
+Sources/HipShot/           AppKit shell, SwiftUI views, Theme
+Sources/HipShot/Chat/      providers, streaming clients, stores, web tools
+Sources/HipShot/Terminal/  terminal mode: sessions, tab bar (SwiftTerm)
+Resources/               Info.plist, app icon (AppIcon.icns, from icon.png), menu bar glyph source (hipshot.symbol.svg)
 Tools/                   fake app-server fixtures used by the smoke harnesses
 ```
+
+The menu bar glyph is drawn in code from that SVG's outline (`MenuBarIcon.swift`), not loaded from a catalog: SwiftPM's native build copies an `.xcassets` without compiling it. If the glyph changes, regenerate the point list there.
+
+In-panel shortcuts (`AppShortcut` in `Shortcuts.swift`) are stored in our own defaults keys and recorded with `ShortcutRecorder`. Don't declare them as `KeyboardShortcuts.Name`s: that library registers every named shortcut as a system-wide hotkey, which swallows ⌘N, ⌘T and friends from every app. Only the global toggle uses it.
 
 `KeyboardShortcuts` is pinned to exactly 1.15.0: later versions use `#Preview` macros, which need full Xcode and fail to compile with the Command Line Tools alone.
 

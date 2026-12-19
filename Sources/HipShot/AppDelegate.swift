@@ -23,10 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
-            button.image = NSImage(
-                systemSymbolName: "bubble.left.and.bubble.right.fill",
-                accessibilityDescription: "HipShot"
-            )
+            button.image = MenuBarIcon.make()
             button.target = self
             button.action = #selector(statusItemClicked)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
