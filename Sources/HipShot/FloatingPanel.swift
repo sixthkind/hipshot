@@ -18,7 +18,9 @@ final class FloatingPanel: NSPanel {
 
         isFloatingPanel = true
         level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // Stationary: a desktop change (three-finger swipe) must not sweep the
+        // panel along; with OverlaySpace it stays put like the menu bar.
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         // Dragging is confined to the top pill strip (WindowDragStrip in
