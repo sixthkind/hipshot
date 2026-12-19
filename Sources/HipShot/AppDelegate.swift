@@ -340,8 +340,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// windowDidResignKey in PanelController, not this.
     func applicationDidResignActive(_ notification: Notification) {
         guard !panelController.isPinned else { return }
-        settingsWindow?.close()
-        panelController.hide()
+        panelController.focusLeft { [weak self] in
+            // Back in front during the short wait (a click that returned here).
+            guard !NSApp.isActive else { return }
+            self?.settingsWindow?.close()
+            self?.panelController.hide()
+        }
     }
 
     /// ⌘A/⌘C/⌘V/⌘X/⌘Z are MENU key equivalents on macOS, not text-view built-ins.

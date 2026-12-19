@@ -42,6 +42,13 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// The small extension left of the notch that says a reply is still being
     /// made while the notch panel is closed.
     private let activity = NotchActivityIndicator()
+    /// When the active desktop last changed.
+    private var lastSpaceChange = Date.distantPast
+    /// How long a focus loss waits for a desktop change that may be about to
+    /// be reported (the two notifications arrive in no fixed order), and how
+    /// far back one still counts as its cause.
+    private static let focusLossGrace: TimeInterval = 0.25
+    private static let spaceChangeWindow: TimeInterval = 0.6
     /// The open animation starts from the notch plus the extension.
     private var openFromExtension = false
     /// The next fit comes from a history restore: use the slower curve.
@@ -145,6 +152,12 @@ final class PanelController: NSObject, NSWindowDelegate {
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] empty in self?.emptinessChanged(empty) }
+            .store(in: &cancellables)
+
+        // A desktop change hands focus to another app; that is not the user
+        // clicking away (see focusLeft).
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.lastSpaceChange = Date() } }
             .store(in: &cancellables)
 
         // A reply starting or ending decides whether the extension shows.
@@ -836,17 +849,43 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) {
         guard !state.pinned else { return }
-        // Deferred one tick so the new key window is known: if key moved to another
+        // Deferred so the new key window is known: if key moved to another
         // HipShot window (file picker, settings), keep the panel; hide only when
         // focus left the app entirely (keyWindow becomes nil for an accessory app).
         // This hook stays even though applicationDidResignActive also dismisses:
         // the panel is NONACTIVATING, so panel-only use can leave the app never
         // activated — resign-active would then never fire, and this is the only
         // auto-hide the plain hotkey flow has.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.state.pinned else { return }
+        focusLeft(then: { [weak self] in
             if NSApp.keyWindow == nil {
-                self.hide()
+                self?.hide()
+            }
+        }, onDesktopChange: { [weak self] in
+            // The panel was in use when the desktop changed: take keyboard
+            // focus back (it is non-activating, so it can be key while another
+            // app is frontmost) so typing carries on across the switch.
+            guard let self, self.panel.isVisible, !self.isHiding, NSApp.keyWindow == nil else { return }
+            self.panel.makeKeyAndOrderFront(nil)
+            self.state.focusBump += 1
+        })
+    }
+
+    /// Runs `action` for a focus loss that is the user going elsewhere. A
+    /// loss that comes with a desktop change (a swipe hands focus to whatever
+    /// app is frontmost there) is not: the panel stays up, unfocused, as it
+    /// would on the menu bar, and `onDesktopChange` runs instead. Waits a
+    /// moment for the desktop change to be reported, since it may arrive just
+    /// after the focus loss.
+    func focusLeft(then action: @escaping () -> Void, onDesktopChange: (() -> Void)? = nil) {
+        let lost = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.focusLossGrace) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.state.pinned else { return }
+                guard self.lastSpaceChange < lost.addingTimeInterval(-Self.spaceChangeWindow) else {
+                    onDesktopChange?()
+                    return
+                }
+                action()
             }
         }
     }
