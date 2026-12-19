@@ -60,6 +60,7 @@ struct SettingsView: View {
     @AppStorage("replyShowFork") private var replyShowFork = false
     @AppStorage("terminalEnabled") private var terminalEnabled = false
     @AppStorage("terminalQuickStartMode") private var terminalQuickStartMode = false
+    @AppStorage("terminalNewTabInCurrentFolder") private var terminalNewTabInCurrentFolder = true
     @AppStorage("terminalShell") private var terminalShell = ""
     @AppStorage("terminalQuickStarts") private var terminalQuickStarts = "claude, codex, opencode"
     @AppStorage("terminalFontSize") private var terminalFontSize = 12.0
@@ -1406,9 +1407,17 @@ struct SettingsView: View {
                 chatSection("New Terminals",
                             footer: terminalQuickStartMode
                                 ? "A new terminal asks for a folder, then starts a shell or one of the programs below, typed into it for you."
-                                : "A new terminal opens a plain shell in your home folder, like opening Terminal on macOS.",
+                                : (terminalNewTabInCurrentFolder
+                                    ? "A new tab opens a plain shell in the folder the current tab is in."
+                                    : "A new terminal opens a plain shell in your home folder, like opening Terminal on macOS."),
                             footerHelp: "Quick start only types the program's name into a new shell, so it works for any program on your PATH.") {
                     VStack(alignment: .leading, spacing: 10) {
+                        chatRow("Open new tabs in the current folder") {
+                            Toggle("Open new tabs in the current folder", isOn: $terminalNewTabInCurrentFolder)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                        }
                         chatRow("Use quick start") {
                             Toggle("Use quick start", isOn: $terminalQuickStartMode)
                                 .toggleStyle(.switch)

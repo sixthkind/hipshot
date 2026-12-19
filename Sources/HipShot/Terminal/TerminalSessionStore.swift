@@ -28,8 +28,23 @@ final class TerminalSessionStore: ObservableObject {
         if usesQuickStart {
             showingPicker = true
         } else {
-            start(folder: URL(fileURLWithPath: NSHomeDirectory()))
+            start(folder: newTabFolder())
         }
+    }
+
+    static let newTabInCurrentFolderKey = "terminalNewTabInCurrentFolder"
+
+    /// Where a new tab starts: the active tab's current folder (Settings ›
+    /// Terminal, on by default), else the home folder. A folder deleted since
+    /// falls back to home too.
+    func newTabFolder() -> URL {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        let defaults = UserDefaults.standard
+        let inCurrent = defaults.object(forKey: Self.newTabInCurrentFolderKey) as? Bool ?? true
+        guard inCurrent, let folder = active?.currentFolder else { return home }
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory)
+        return exists && isDirectory.boolValue ? folder : home
     }
 
     /// Plain-shell mode with nothing running: start the shell.

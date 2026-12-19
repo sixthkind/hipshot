@@ -136,7 +136,12 @@ private struct TerminalPicker: View {
     init(store: TerminalSessionStore, onFocusRequest: @escaping () -> Void) {
         self.store = store
         self.onFocusRequest = onFocusRequest
-        _folder = State(initialValue: store.recentFolders.first ?? URL(fileURLWithPath: NSHomeDirectory()))
+        // The folder of the tab you are in (when that setting is on), else the
+        // most recent one.
+        let inCurrent = UserDefaults.standard.object(forKey: TerminalSessionStore.newTabInCurrentFolderKey) as? Bool ?? true
+        _folder = State(initialValue: inCurrent && store.active != nil
+            ? store.newTabFolder()
+            : store.recentFolders.first ?? URL(fileURLWithPath: NSHomeDirectory()))
     }
 
     private var commands: [String] {
