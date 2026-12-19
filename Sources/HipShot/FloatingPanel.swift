@@ -61,6 +61,10 @@ final class FloatingPanel: NSPanel {
         standardWindowButton(.zoomButton)?.isHidden = true
     }
 
+    /// Off in terminal mode: ⌘V there pastes into the terminal, whatever is on
+    /// the pasteboard.
+    var attachablePasteEnabled = true
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -74,6 +78,7 @@ final class FloatingPanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers?.lowercased() == "v",
+           attachablePasteEnabled,
            let onAttachablePaste,
            Self.pasteboardHasAttachable(NSPasteboard.general) {
             onAttachablePaste()

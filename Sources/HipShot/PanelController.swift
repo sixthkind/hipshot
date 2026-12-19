@@ -146,6 +146,12 @@ final class PanelController: NSObject, NSWindowDelegate {
         )
     }
 
+    /// The compact state: an empty chat, in chat mode. Terminal mode always
+    /// has the full-size body, whatever the chat holds.
+    private var isCompact: Bool {
+        chatStore.messages.isEmpty && state.mode == .chat
+    }
+
     /// Smallest the empty chat's content may be, per style.
     private var compactFloor: CGFloat {
         notchAnchor == nil ? Self.compactMinHeight : Self.notchCompactMinHeight
@@ -171,7 +177,20 @@ final class PanelController: NSObject, NSWindowDelegate {
             .map(\.isEmpty)
             .removeDuplicates()
             .dropFirst()
-            .sink { [weak self] empty in self?.emptinessChanged(empty) }
+            .sink { [weak self] empty in
+                guard let self else { return }
+                self.emptinessChanged(empty && self.state.mode == .chat)
+            }
+            .store(in: &cancellables)
+
+        // Terminal mode is the full-size body; leaving it with an empty chat
+        // returns to the compact one.
+        state.modeChanged
+            .sink { [weak self] _ in
+                guard let self, self.chatStore.messages.isEmpty else { return }
+                self.emptinessChanged(self.state.mode == .chat)
+                self.panel.attachablePasteEnabled = self.state.mode == .chat
+            }
             .store(in: &cancellables)
 
         // A desktop change hands focus to another app; that is not the user
@@ -211,7 +230,13 @@ final class PanelController: NSObject, NSWindowDelegate {
         // min/max constraints to zero during layout, so contentMinSize writes
         // are silently discarded once the content view is attached.
         panel.delegate = self
-        panel.onCancel = { [weak self] in self?.dismiss() }
+        panel.onCancel = { [weak self] in
+            guard let self else { return }
+            // Esc belongs to the program in the terminal.
+            if self.state.mode == .terminal, TerminalSessionStore.shared.active != nil,
+               !TerminalSessionStore.shared.showingPicker { return }
+            self.dismiss()
+        }
         panel.onAttachablePaste = {
             NotificationCenter.default.post(name: .hipshotAttachPasteboard, object: nil)
         }
@@ -342,7 +367,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             leaveNotchStyle()
         }
         shownStyle = .floating
-        if chatStore.messages.isEmpty {
+        if isCompact {
             setContentHeight(compactContentHeight, animated: false)
         }
         position()
@@ -406,7 +431,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// is open with a conversation (an empty chat sizes itself to its content).
     private func updateResizeHandle(hasMessages: Bool? = nil) {
         let wanted = notchAnchor != nil && panel.isVisible && !isHiding && !islandAnimating
-            && (hasMessages ?? !chatStore.messages.isEmpty)
+            && (hasMessages ?? !isCompact)
         if wanted {
             let island = hostingView.frame
             resizeHandle.frame = NSRect(
@@ -505,7 +530,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             }
             panel.contentView?.layoutSubtreeIfNeeded()
         }
-        let content = chatStore.messages.isEmpty
+        let content = isCompact
             ? compactContentHeight
             : min(notchFitHeight ?? expandedHeight, expandedHeight)
         place(content: content)
@@ -515,7 +540,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         // the chat remembered may be stale or unknown (the first open after
         // launch with a resumed chat), but the layout pass above has just
         // measured what it needs.
-        if !chatStore.messages.isEmpty {
+        if !isCompact {
             let fit = min(max(fitWanted ?? expandedHeight, Self.notchFitMinHeight), expandedHeight)
             notchFitHeight = fit
             if abs(fit - content) > 1 { place(content: fit) }
@@ -680,7 +705,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.hasShadow = true
         panel.setResizable(true)
         resizeHandle.isHidden = true
-        let content = chatStore.messages.isEmpty
+        let content = isCompact
             ? compactContentHeight
             : expandedHeight
         let size = panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: panelWidth, height: content)).size
@@ -844,7 +869,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// Applied on the next turn of the run loop, never from inside the layout
     /// pass that reported it, and coalesced: streaming reports one per line.
     private func fitHeightChanged(_ wanted: CGFloat?) {
-        guard notchAnchor != nil, !chatStore.messages.isEmpty else { return }
+        guard notchAnchor != nil, !isCompact else { return }
         fitWanted = wanted
         guard !fitScheduled else { return }
         fitScheduled = true
@@ -860,7 +885,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// remembered maximum (`expandedHeight`): it stretches down from the notch
     /// as a reply streams in and stops at the maximum.
     private func applyFit() {
-        guard notchAnchor != nil, !chatStore.messages.isEmpty else { return }
+        guard notchAnchor != nil, !isCompact else { return }
         let maximum = expandedHeight
         let target = min(max(fitWanted ?? maximum, Self.notchFitMinHeight), maximum)
         notchFitHeight = target
@@ -880,7 +905,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     private func compactHeightChanged(_ height: CGFloat) {
-        guard chatStore.messages.isEmpty else { return }
+        guard isCompact else { return }
         let clamped = max(height, compactFloor)
         lastCompactHeight = clamped
         setContentHeight(clamped, animated: panel.isVisible)
@@ -932,7 +957,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         // vertical drag can only open dead space under the input — and that height
         // is thrown away by the next compact height report anyway. Width stays free;
         // the user's preferred expanded height is remembered separately.
-        if chatStore.messages.isEmpty {
+        if isCompact {
             let content = NSSize(width: 0, height: compactContentHeight + notchExtraHeight)
             let locked = sender.frameRect(forContentRect: NSRect(origin: .zero, size: content)).height
             return NSSize(width: width, height: locked)
@@ -1011,7 +1036,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         if notchAnchor == nil {
             panelWidth = content.width
         }
-        if !chatStore.messages.isEmpty {
+        if !isCompact {
             expandedHeight = content.height - notchExtraHeight
         }
     }

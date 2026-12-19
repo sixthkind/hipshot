@@ -338,6 +338,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// "keep it around" and exempts everything. Note the panel-only flow may
     /// never activate the app at all (nonactivating panel); its auto-hide is
     /// windowDidResignKey in PanelController, not this.
+    /// Terminal sessions are children of HipShot: quitting hangs them up.
+    func applicationWillTerminate(_ notification: Notification) {
+        TerminalSessionStore.shared.terminateAll()
+    }
+
     func applicationDidResignActive(_ notification: Notification) {
         guard !panelController.isPinned else { return }
         panelController.focusLeft { [weak self] in
