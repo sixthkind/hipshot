@@ -1,4 +1,11 @@
+import Combine
 import Foundation
+
+/// What the panel body shows: the chat, or the terminal (terminal mode).
+enum PanelMode: Equatable {
+    case chat
+    case terminal
+}
 
 /// Shared UI state between the panel controller (AppKit) and the chat view (SwiftUI).
 final class PanelState: ObservableObject {
@@ -10,6 +17,15 @@ final class PanelState: ObservableObject {
     @Published var pinned = PanelState.restorePin() {
         didSet { UserDefaults.standard.set(pinned, forKey: PanelState.pinKey) }
     }
+
+    /// Terminal mode (Settings › Terminal) swaps the transcript and composer
+    /// for terminal sessions. Kept for the app's lifetime only. Observers that
+    /// read the state back use `modeChanged`, which fires AFTER the change
+    /// lands: a @Published projection fires before it.
+    @Published var mode: PanelMode = .chat {
+        didSet { if mode != oldValue { modeChanged.send(mode) } }
+    }
+    let modeChanged = PassthroughSubject<PanelMode, Never>()
 
     /// Bumped every time the panel is shown or re-focused; the chat view observes
     /// this to move keyboard focus into the input field.

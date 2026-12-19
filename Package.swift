@@ -11,11 +11,13 @@ let package = Package(
         .package(url: "https://github.com/CoreOffice/CoreXLSX", from: "0.14.0"),
         .package(url: "https://github.com/JohnSundell/Splash", from: "0.16.0"),
         .package(url: "https://github.com/mgriebling/SwiftMath", from: "1.7.0"),
+        // Terminal emulation (MIT) for terminal mode.
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.21.0"),
     ],
     targets: [
         .executableTarget(
             name: "HipShot",
-            dependencies: ["KeyboardShortcuts", "CoreXLSX", "Splash", "SwiftMath", "HipShotBundleShim"],
+            dependencies: ["KeyboardShortcuts", "CoreXLSX", "Splash", "SwiftMath", "SwiftTerm", "HipShotBundleShim"],
             path: "Sources/HipShot"
         ),
         // Objective-C: the Bundle.module redirect for the assembled .app (see the .m).

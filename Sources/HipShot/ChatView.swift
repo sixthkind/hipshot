@@ -21,6 +21,7 @@ struct ChatView: View {
     @ObservedObject var store: ChatStore
     @ObservedObject var providerStore: ProviderStore
     @ObservedObject var shortcutStore: ShortcutStore
+    @ObservedObject var terminals = TerminalSessionStore.shared
     var onClose: () -> Void
     /// Reports the natural content height while the chat is empty, so the panel
     /// can shrink to just chrome + input.
@@ -87,6 +88,7 @@ struct ChatView: View {
     /// grow-with-content sizing. A class on purpose, like `layoutBox`: a
     /// measurement lands on every streamed line and must not re-evaluate body.
     @State private var fitBox = FitBox()
+    @AppStorage("terminalEnabled") private var terminalEnabled = false
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -106,7 +108,7 @@ struct ChatView: View {
         ExactProposalLayout {
             VStack(spacing: 0) {
                 mainContent
-                if store.messages.isEmpty, !draftEditorShown {
+                if state.mode == .chat, store.messages.isEmpty, !draftEditorShown {
                     Spacer(minLength: 0)
                 }
             }
@@ -159,7 +161,10 @@ struct ChatView: View {
         // screenshot thumbnail's drag carries a file PROMISE, no URL — see
         // PanelDrop.swift. Guarded by --smoke-drop.
         .background { PanelDropCatcher(targeted: $dropTargeted, model: composerModel) }
-        .onExitCommand { onClose() }
+        // Esc belongs to the program in the terminal (it interrupts, closes
+        // dialogs); only an empty terminal mode lets it close the panel.
+        .onExitCommand { if !(state.mode == .terminal && terminals.active != nil && !terminals.showingPicker) { onClose() } }
+        .onChange(of: state.mode) { _, _ in reportFit() }
         // While the history popover is key, ITS ⌘F wins (popovers get their own
         // window), which is what "⌘F in history searches the histories" means.
         .keyCommand("f") { toggleFind() }
@@ -199,15 +204,63 @@ struct ChatView: View {
     /// Tells the panel how tall the chat wants to be (notch style, with
     /// messages). The large editor fills the maximum, so it asks for `nil`.
     private func reportFit() {
-        guard notchStyle, !store.messages.isEmpty else { return }
-        if draftEditorShown {
+        guard notchStyle, !store.messages.isEmpty || state.mode == .terminal else { return }
+        if draftEditorShown || state.mode == .terminal {
             onFitHeightChange(nil)
         } else if fitBox.transcript > 0, fitBox.composer > 0 {
             onFitHeightChange(fitBox.transcript + fitBox.composer)
         }
     }
 
+    @ViewBuilder
     private var mainContent: some View {
+        if state.mode == .terminal {
+            terminalContent
+        } else {
+            chatContent
+        }
+    }
+
+    private var terminalContent: some View {
+        VStack(spacing: 0) {
+            if !notchStyle {
+                pillsRow
+                    .padding(12)
+                    .background(dragStrip)
+            }
+            if !terminals.sessions.isEmpty {
+                TerminalTabBar(
+                    store: terminals,
+                    notchStyle: notchStyle,
+                    onSelect: { terminals.select($0); state.focusBump += 1 },
+                    onClose: { closeTerminalTab($0) },
+                    onNew: { terminals.newSession(); state.focusBump += 1 }
+                )
+            }
+            TerminalModeView(
+                store: terminals,
+                notchStyle: notchStyle,
+                focusBump: state.focusBump,
+                onFocusRequest: { state.focusBump += 1 }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// Closes a tab; closing the last one leaves terminal mode.
+    private func closeTerminalTab(_ session: TerminalSession) {
+        // Leave terminal mode BEFORE the last session goes: an empty terminal
+        // mode would start a fresh shell for itself.
+        if terminals.sessions.count <= 1 {
+            state.mode = .chat
+            terminals.close(session)
+        } else {
+            terminals.close(session)
+            state.focusBump += 1
+        }
+    }
+
+    private var chatContent: some View {
         VStack(spacing: 0) {
             if store.isLoadingConversation {
                 // A history pick decodes detached (see ChatStore.loadConversation),
@@ -287,7 +340,7 @@ struct ChatView: View {
     // cluster is fixedSize — it never compresses (4a).
     private var pillsRow: some View {
         HStack(spacing: 10) {
-            modelPill(compact: false)
+            leadingPill(compact: false)
             Spacer(minLength: 0)
             actionPill(compact: false)
                 .fixedSize()
@@ -298,6 +351,16 @@ struct ChatView: View {
             }
         )
         .onPreferenceChange(HeaderWidthKey.self) { headerWidth = $0 }
+    }
+
+    /// The header's left pill: the model switcher in chat mode, the session
+    /// switcher in terminal mode.
+    @ViewBuilder
+    private func leadingPill(compact: Bool) -> some View {
+        // Terminal mode: the tab bar below replaces the header's left pill.
+        if state.mode == .chat {
+            modelPill(compact: compact)
+        }
     }
 
     // Delta 5 (7c): a cascading provider→model→effort popover, not a Menu.
@@ -350,6 +413,7 @@ struct ChatView: View {
     // slot — no negative margins.
     private func actionPill(compact: Bool) -> some View {
         HStack(spacing: 8) {
+            if state.mode == .chat {
             Button {
                 historyShown.toggle()
             } label: {
@@ -365,8 +429,13 @@ struct ChatView: View {
             .popover(isPresented: $historyShown, arrowEdge: .bottom) {
                 HistoryPopover(store: store)
             }
+            }
             Button {
-                store.newChat()
+                if state.mode == .terminal {
+                    terminals.newSession()
+                } else {
+                    store.newChat()
+                }
             } label: {
                 Image(systemName: "square.and.pencil")
                     .font(.system(size: 14))
@@ -375,7 +444,21 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut("n", modifiers: .command)
-            .help("New chat (⌘N)")
+            .help(state.mode == .terminal ? "New terminal (⌘N)" : "New chat (⌘N)")
+            if terminalEnabled || state.mode == .terminal {
+                Button {
+                    state.mode = state.mode == .terminal ? .chat : .terminal
+                    state.focusBump += 1
+                } label: {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 14))
+                        .frame(width: 20, height: 20)
+                        .background(state.mode == .terminal ? Color.primary.opacity(0.14) : .clear, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(state.mode == .terminal ? "Back to chat (⇧⌘T)" : "Terminal (⇧⌘T)")
+            }
             Button {
                 state.pinned.toggle()
             } label: {
@@ -414,7 +497,7 @@ struct ChatView: View {
         GeometryReader { geometry in
             let side = max(0, (geometry.size.width - state.notchWidth) / 2 - NotchOutline.shoulder)
             HStack(spacing: 0) {
-                modelPill(compact: true)
+                leadingPill(compact: true)
                     .padding(.leading, 12)
                     .padding(.trailing, 8)
                     .frame(width: side, alignment: .leading)

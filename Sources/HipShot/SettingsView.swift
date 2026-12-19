@@ -7,7 +7,7 @@ import ServiceManagement
 /// System Settings-style window: toolbar tabs over a grouped form per tab.
 struct SettingsView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case general, appearance, providers, chat, about
+        case general, appearance, providers, chat, terminal, about
 
         var id: String { rawValue }
         var label: String {
@@ -16,6 +16,7 @@ struct SettingsView: View {
             case .appearance: "Appearance"
             case .providers: "Providers"
             case .chat: "Chat"
+            case .terminal: "Terminal"
             case .about: "About"
             }
         }
@@ -25,6 +26,7 @@ struct SettingsView: View {
             case .appearance: "paintpalette"
             case .providers: "key"
             case .chat: "message"
+            case .terminal: "terminal"
             case .about: "info.circle"
             }
         }
@@ -56,6 +58,12 @@ struct SettingsView: View {
     /// Optional reply-footer buttons, off by default (MessageRow reads the
     /// same keys). The reply's context menu offers these actions regardless.
     @AppStorage("replyShowFork") private var replyShowFork = false
+    @AppStorage("terminalEnabled") private var terminalEnabled = false
+    @AppStorage("terminalQuickStartMode") private var terminalQuickStartMode = false
+    @AppStorage("terminalNewTabInCurrentFolder") private var terminalNewTabInCurrentFolder = true
+    @AppStorage("terminalShell") private var terminalShell = ""
+    @AppStorage("terminalQuickStarts") private var terminalQuickStarts = "claude, codex, opencode"
+    @AppStorage("terminalFontSize") private var terminalFontSize = 12.0
     @AppStorage("replyShowExport") private var replyShowExport = false
     @AppStorage("replyShowEditPrompt") private var replyShowEditPrompt = false
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
@@ -129,6 +137,7 @@ struct SettingsView: View {
                 case .appearance: appearanceTab
                 case .providers: providersTab
                 case .chat: chatTab
+                case .terminal: terminalTab
                 case .about: aboutTab
                 }
             }
@@ -1380,6 +1389,72 @@ struct SettingsView: View {
         )) { _ in
             axTrusted = AXIsProcessTrusted()
         }
+    }
+
+    private var terminalTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                chatSection("Terminal",
+                            footer: "Adds a terminal button to the panel's header (⇧⌘T). Each session is your login shell, so Claude Code, Codex, opencode or anything else runs as it would in Terminal. Sessions keep running while the panel is closed and end when you close them or quit HipShot.",
+                            footerHelp: "The shell runs with your own privileges, exactly like Terminal.app. HipShot stores nothing it prints.") {
+                    chatRow("Enable terminal mode") {
+                        Toggle("Enable terminal mode", isOn: $terminalEnabled)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.mini)
+                    }
+                }
+                chatSection("New Terminals",
+                            footer: terminalQuickStartMode
+                                ? "A new terminal asks for a folder, then starts a shell or one of the programs below, typed into it for you."
+                                : (terminalNewTabInCurrentFolder
+                                    ? "A new tab opens a plain shell in the folder the current tab is in."
+                                    : "A new terminal opens a plain shell in your home folder, like opening Terminal on macOS."),
+                            footerHelp: "Quick start only types the program's name into a new shell, so it works for any program on your PATH.") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        chatRow("Open new tabs in the current folder") {
+                            Toggle("Open new tabs in the current folder", isOn: $terminalNewTabInCurrentFolder)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                        }
+                        chatRow("Use quick start") {
+                            Toggle("Use quick start", isOn: $terminalQuickStartMode)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                        }
+                        if terminalQuickStartMode {
+                            chatRow("Programs") {
+                                TextField("claude, codex, opencode", text: $terminalQuickStarts)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 220)
+                            }
+                        }
+                    }
+                }
+                chatSection("Appearance",
+                            footer: "The shell and font size apply to new terminals.",
+                            footerHelp: "Leave the shell empty to use your login shell ($SHELL).") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        chatRow("Shell") {
+                            TextField("Default (your login shell)", text: $terminalShell)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 220)
+                        }
+                        chatRow("Font size") {
+                            Stepper(value: $terminalFontSize, in: 9...24, step: 1) {
+                                Text("\(Int(terminalFontSize)) pt").monospacedDigit()
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 20)
+        }
+        .background(formPageBackground)
     }
 
     /// One grouped-card section of the hand-built Chat page: header, card,

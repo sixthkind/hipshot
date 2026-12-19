@@ -61,6 +61,38 @@ final class FloatingPanel: NSPanel {
         standardWindowButton(.zoomButton)?.isHidden = true
     }
 
+    /// Off in terminal mode: ⌘V there pastes into the terminal, whatever is on
+    /// the pasteboard.
+    var attachablePasteEnabled = true
+
+    /// ⌘T, ⇧⌘T and the previous/next pair (⇧⌘[ ⇧⌘] and ⌥⌘← ⌥⌘→), matched on
+    /// EXACT modifiers here rather than as SwiftUI shortcuts: SwiftUI fired
+    /// ⇧⌘T's button for a plain ⌘T. Returns whether the shortcut was used.
+    var onShortcut: ((PanelShortcut) -> Bool)?
+    enum PanelShortcut { case newTab, toggleMode, previous, next }
+
+    static func shortcut(for event: NSEvent) -> PanelShortcut? {
+        // Only the four real modifiers: arrow-key events also carry .function
+        // and .numericPad, which an exact match on the full mask would reject.
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if chars == "t" {
+            if flags == .command { return .newTab }
+            if flags == [.command, .shift] { return .toggleMode }
+        }
+        if flags == [.command, .shift] {
+            // "[" / "]" are Shift-dependent on a US keyboard ("{" / "}"), and
+            // sit elsewhere on others — accept the characters and the key.
+            if ["[", "{"].contains(chars) || event.keyCode == 33 { return .previous }
+            if ["]", "}"].contains(chars) || event.keyCode == 30 { return .next }
+        }
+        if flags == [.command, .option] {
+            if event.keyCode == 123 { return .previous } // ←
+            if event.keyCode == 124 { return .next }     // →
+        }
+        return nil
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -72,8 +104,10 @@ final class FloatingPanel: NSPanel {
     /// Must run here, before the Edit menu's Paste equivalent fires — otherwise
     /// `paste:` would insert file paths as text into the field editor.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let onShortcut, let shortcut = Self.shortcut(for: event), onShortcut(shortcut) { return true }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers?.lowercased() == "v",
+           attachablePasteEnabled,
            let onAttachablePaste,
            Self.pasteboardHasAttachable(NSPasteboard.general) {
             onAttachablePaste()
