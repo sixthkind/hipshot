@@ -864,6 +864,23 @@ final class ChatStore: ObservableObject {
         sharedPrefixCount = 0
     }
 
+    /// ⌥⌘← / ⌥⌘→ (and ⇧⌘[ / ⇧⌘]): step through the saved conversations, newest
+    /// first. `+1` is the next OLDER one, `-1` a newer one; the ends do nothing. Ordered by
+    /// `updatedAt`, not by `recent`'s array order: leaving a conversation
+    /// re-inserts it at the front of `recent`, which would shuffle the order
+    /// under the user mid-walk. From a new, unsaved chat `+1` (going back in time) opens the newest.
+    func stepConversation(_ delta: Int) {
+        let ordered = recent.sorted { $0.updatedAt > $1.updatedAt }
+        let target: Int
+        if let current = ordered.firstIndex(where: { $0.id == conversationID }) {
+            target = current + delta
+        } else {
+            target = delta > 0 ? 0 : -1
+        }
+        guard ordered.indices.contains(target) else { return }
+        loadConversation(ordered[target].id)
+    }
+
     func loadConversation(_ id: UUID) {
         guard id != conversationID else { return }
         stop()

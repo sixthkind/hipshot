@@ -6,7 +6,7 @@ import ServiceManagement
 /// System Settings-style window: toolbar tabs over a grouped form per tab.
 struct SettingsView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case general, providers, webSearch, commands, hotkey
+        case general, providers, webSearch, commands, hotkey, terminal
 
         var id: String { rawValue }
         var label: String {
@@ -16,6 +16,7 @@ struct SettingsView: View {
             case .webSearch: "Web Search"
             case .commands: "Commands"
             case .hotkey: "Hotkey"
+            case .terminal: "Terminal"
             }
         }
         var icon: String {
@@ -25,6 +26,7 @@ struct SettingsView: View {
             case .webSearch: "globe"
             case .commands: "slash.circle"
             case .hotkey: "keyboard"
+            case .terminal: "terminal"
             }
         }
     }
@@ -37,6 +39,12 @@ struct SettingsView: View {
     @State private var systemPromptDraft = ChatStore.systemPrompt
     @AppStorage("searchEngine") private var searchEngine = SearchEngineChoice.duckduckgo.rawValue
     @AppStorage("webSearchEnabled") private var webEnabled = true
+    @AppStorage("terminalEnabled") private var terminalEnabled = false
+    @AppStorage("terminalQuickStartMode") private var terminalQuickStartMode = false
+    @AppStorage("terminalNewTabInCurrentFolder") private var terminalNewTabInCurrentFolder = true
+    @AppStorage("terminalShell") private var terminalShell = ""
+    @AppStorage("terminalQuickStarts") private var terminalQuickStarts = "claude, codex, opencode"
+    @AppStorage("terminalFontSize") private var terminalFontSize = 12.0
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @AppStorage("customAccentColor") private var customAccentHex = ""
     @AppStorage("bubbleStyle") private var bubbleStyleRaw = BubbleStyle.accentTint.rawValue
@@ -99,6 +107,7 @@ struct SettingsView: View {
                 case .webSearch: webSearchTab
                 case .commands: commandsTab
                 case .hotkey: hotkeyTab
+                case .terminal: terminalTab
                 }
             }
             .formStyle(.grouped)
@@ -1101,6 +1110,54 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .help("The compact form is shown in the transcript; the expanded template is what the model receives.")
+            }
+        }
+    }
+
+    // MARK: - Terminal
+
+    private var terminalTab: some View {
+        Form {
+            Section {
+                Toggle("Enable terminal mode", isOn: $terminalEnabled)
+            } header: {
+                Text("Terminal")
+            } footer: {
+                Text("Adds a terminal button to the panel's header (⇧⌘T). Each session is your login shell, so Claude Code, Codex and any other command-line program run as they would in Terminal.app.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("The shell runs with your own privileges, exactly like Terminal.app. HipShot stores nothing it prints.")
+            }
+            Section {
+                Toggle("Open new tabs in the current folder", isOn: $terminalNewTabInCurrentFolder)
+                Toggle("Use quick start", isOn: $terminalQuickStartMode)
+                if terminalQuickStartMode {
+                    TextField("Programs", text: $terminalQuickStarts, prompt: Text("claude, codex, opencode"))
+                }
+            } header: {
+                Text("New Terminals")
+            } footer: {
+                Text(terminalQuickStartMode
+                     ? "A new terminal asks for a folder, then starts a shell or one of the programs above, typed into it for you."
+                     : (terminalNewTabInCurrentFolder
+                        ? "A new tab opens a plain shell in the folder the current tab is in."
+                        : "A new terminal opens a plain shell in your home folder, like opening Terminal on macOS."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("Quick start only types the program's name into a new shell, so it works for any program on your PATH.")
+            }
+            Section {
+                TextField("Shell", text: $terminalShell, prompt: Text("Default (your login shell)"))
+                Stepper(value: $terminalFontSize, in: 9...24, step: 1) {
+                    Text("Font size: \(Int(terminalFontSize)) pt").monospacedDigit()
+                }
+            } header: {
+                Text("Appearance")
+            } footer: {
+                Text("The shell and font size apply to new terminals.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("Leave the shell empty to use your login shell ($SHELL).")
             }
         }
     }

@@ -187,6 +187,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// "keep it around" and exempts everything. Note the panel-only flow may
     /// never activate the app at all (nonactivating panel); its auto-hide is
     /// windowDidResignKey in PanelController, not this.
+    /// Terminal sessions are children of HipShot: quitting hangs them up.
+    func applicationWillTerminate(_ notification: Notification) {
+        TerminalSessionStore.shared.terminateAll()
+    }
+
     func applicationDidResignActive(_ notification: Notification) {
         guard !panelController.isPinned else { return }
         panelController.focusLeft { [weak self] in
@@ -234,12 +239,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = mainMenu
     }
 
-    /// ⌘W: hide the panel (a user dismissal, so Settings goes with it) or close
+    /// ⌘W: close the active terminal tab in terminal mode; else hide the panel (a user dismissal, so Settings goes with it) or close
     /// whatever other closable window is key. Popover windows aren't closable
     /// and fall through to a no-op.
     @objc private func closeKeyWindow() {
         guard let key = NSApp.keyWindow else { return }
         if key is FloatingPanel {
+            // Terminal mode: ⌘W closes the tab, and the last one leaves terminal
+            // mode. The panel itself closes with the hotkey, as before.
+            let terminals = TerminalSessionStore.shared
+            if panelController.state.mode == .terminal, terminals.active != nil {
+                // Mode first when it is the last tab: an empty terminal mode
+                // would start a fresh shell for itself.
+                if terminals.sessions.count <= 1 { panelController.state.mode = .chat }
+                terminals.closeActive()
+                panelController.state.focusBump += 1
+                return
+            }
             panelController.dismiss()
         } else if key.styleMask.contains(.closable) {
             key.performClose(nil)
