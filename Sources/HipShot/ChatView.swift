@@ -98,17 +98,24 @@ struct ChatView: View {
     private var notchStyle: Bool { state.notchInset > 0 }
 
     var body: some View {
-        VStack(spacing: 0) {
-            mainContent
-            if store.messages.isEmpty, !draftEditorShown {
-                Spacer(minLength: 0)
+        // Exactly the window's size, whatever the content asks for: content too
+        // wide to compress (a table, display math, an unbreakable line) is
+        // clipped inside the outline instead of widening the chat past its
+        // window. In the notch style that overflow showed as the island
+        // snapping outward when its open animation ended.
+        ExactProposalLayout {
+            VStack(spacing: 0) {
+                mainContent
+                if store.messages.isEmpty, !draftEditorShown {
+                    Spacer(minLength: 0)
+                }
             }
+            // Notch style: keep the camera strip empty, and keep content out of the
+            // shoulders that flare into the menu bar.
+            .padding(.top, state.notchInset)
+            .padding(.horizontal, notchStyle ? NotchOutline.shoulder : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // Notch style: keep the camera strip empty, and keep content out of the
-        // shoulders that flare into the menu bar.
-        .padding(.top, state.notchInset)
-        .padding(.horizontal, notchStyle ? NotchOutline.shoulder : 0)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             if notchStyle {
                 Color.black
@@ -2053,6 +2060,26 @@ private struct ElapsedLabel: View {
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.tertiary)
             }
+        }
+    }
+}
+
+/// Sizes itself to exactly what it is offered and offers exactly that to its
+/// content, so a child that can't compress overflows (and is clipped by the
+/// caller) instead of making this view larger than its window.
+struct ExactProposalLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // Only an unspecified dimension needs the content's own answer.
+        guard proposal.width == nil || proposal.height == nil else {
+            return CGSize(width: proposal.width!, height: proposal.height!)
+        }
+        let ideal = subviews.first?.sizeThatFits(proposal) ?? .zero
+        return CGSize(width: proposal.width ?? ideal.width, height: proposal.height ?? ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
         }
     }
 }

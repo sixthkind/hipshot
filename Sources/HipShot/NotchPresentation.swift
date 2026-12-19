@@ -271,3 +271,71 @@ struct OptionalPillBackground: ViewModifier {
         if enabled { content.pillBackground(hovered: hovered, pressed: pressed) } else { content }
     }
 }
+
+// MARK: - Resize grip
+
+/// The notch island's resize grip: a thin invisible strip along the inside
+/// of the island's visible bottom edge. The window's own edge sits lower (the
+/// transparent margin the open spring swings into), so the notch style
+/// resizes from here instead. Reports drag distances; the controller decides
+/// the height.
+final class NotchResizeHandle: NSView {
+    static let thickness: CGFloat = 6
+
+    var onBegin: (() -> Void)?
+    /// Points the pointer has moved DOWN since the drag began.
+    var onDrag: ((CGFloat) -> Void)?
+    var onEnd: (() -> Void)?
+
+    private var startY: CGFloat = 0
+    private var dragging = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        // Flipped container: a flexible TOP margin keeps the grip at a fixed
+        // distance from the bottom as the panel's height changes.
+        autoresizingMask = [.width, .minYMargin]
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.cursorUpdate, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self
+        ))
+    }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.resizeUpDown.set() }
+    override func mouseEntered(with event: NSEvent) { NSCursor.resizeUpDown.set() }
+    override func mouseExited(with event: NSEvent) {
+        if !dragging { NSCursor.arrow.set() }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        dragging = true
+        startY = NSEvent.mouseLocation.y
+        onBegin?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard dragging else { return }
+        // Screen coordinates are y-up: moving down lowers y.
+        onDrag?(startY - NSEvent.mouseLocation.y)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragging else { return }
+        dragging = false
+        onEnd?()
+        if !NSMouseInRect(convert(event.locationInWindow, from: nil), bounds, isFlipped) {
+            NSCursor.arrow.set()
+        }
+    }
+}

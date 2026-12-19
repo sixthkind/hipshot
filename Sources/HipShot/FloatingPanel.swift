@@ -51,6 +51,16 @@ final class FloatingPanel: NSPanel {
         allowsAboveMenuBar ? frameRect : super.constrainFrameRect(frameRect, to: screen)
     }
 
+    /// Turns edge resizing on or off. Changing the style mask can rebuild the
+    /// hidden titlebar, so the traffic lights are hidden again after it.
+    func setResizable(_ resizable: Bool) {
+        guard styleMask.contains(.resizable) != resizable else { return }
+        if resizable { styleMask.insert(.resizable) } else { styleMask.remove(.resizable) }
+        standardWindowButton(.closeButton)?.isHidden = true
+        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.zoomButton)?.isHidden = true
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 

@@ -933,6 +933,39 @@ struct TableBlockView: View {
 
     var body: some View {
         let widths = Self.columnWidths(header: header, rows: rows, available: available)
+        VStack(alignment: .leading, spacing: 0) {
+            // The width this table is OFFERED, read from a zero-height row that
+            // fills whatever it is proposed. Reading the grid's own width
+            // instead (as before) is circular: a table that came out wider
+            // than the transcript kept reporting that wider width as "the
+            // room it has", never shrank back, and pushed the whole chat view
+            // wider than its window (the notch island then snapped outward
+            // when its open animation ended).
+            Color.clear
+                .frame(height: 0)
+                .frame(maxWidth: .infinity)
+                .background(
+                    GeometryReader { geometry in
+                        Color.clear.preference(key: TableWidthKey.self, value: geometry.size.width)
+                    }
+                )
+            grid(widths: widths)
+        }
+        // Take whatever width is offered, whatever the grid inside needs. The
+        // cells have fixed widths, which would otherwise count as this view's
+        // MINIMUM width and push the chat view wider than its window whenever
+        // the table was last laid out wider than the room it now has; the
+        // columns then never narrowed (they size themselves from the offered
+        // width, which the oversized parent kept re-offering).
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        // A measurement with no width proposal reports next to nothing; it
+        // must not collapse the columns to slivers.
+        .onPreferenceChange(TableWidthKey.self) { width in
+            if width >= 100 { available = width }
+        }
+    }
+
+    private func grid(widths: [CGFloat]) -> some View {
         Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
             GridRow {
                 ForEach(Array(header.enumerated()), id: \.offset) { column, cell in
@@ -958,12 +991,6 @@ struct TableBlockView: View {
             }
         }
         .padding(.vertical, 2)
-        .background(
-            GeometryReader { geometry in
-                Color.clear.preference(key: TableWidthKey.self, value: geometry.size.width)
-            }
-        )
-        .onPreferenceChange(TableWidthKey.self) { available = $0 }
     }
 
     private func cellView(_ text: String, header: Bool, width: CGFloat, find: TextFind?) -> some View {
@@ -1050,7 +1077,7 @@ struct TableBlockView: View {
     }
 }
 
-/// Reports the table's own offered width (TableBlockView's background probe).
+/// Reports the width a table is offered (TableBlockView's zero-height probe row).
 private struct TableWidthKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
