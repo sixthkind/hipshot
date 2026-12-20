@@ -1238,7 +1238,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                ForEach([AppShortcut.newChat, .history, .pin, .send, .editor]) { item in
+                ForEach([AppShortcut.newChat, .history, .pin, .expand, .send, .editor]) { item in
                     ShortcutRecorder(item: item)
                 }
             } header: {

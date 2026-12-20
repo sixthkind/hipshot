@@ -69,7 +69,7 @@ final class FloatingPanel: NSPanel {
     /// EXACT modifiers here rather than as SwiftUI shortcuts: SwiftUI fired
     /// ⇧⌘T's button for a plain ⌘T. Returns whether the shortcut was used.
     var onShortcut: ((PanelShortcut) -> Bool)?
-    enum PanelShortcut { case newTab, toggleMode, previous, next }
+    enum PanelShortcut { case newTab, toggleMode, previous, next, toggleLarge }
 
     static func shortcut(for event: NSEvent) -> PanelShortcut? {
         // Only the four real modifiers: arrow-key events also carry .function
@@ -78,6 +78,7 @@ final class FloatingPanel: NSPanel {
         // Recorded bindings (Settings → Shortcuts), matched on exact key and
         // modifiers — "[" / "]" sit elsewhere on other layouts, so keys, not
         // characters.
+        if AppShortcut.expand.matches(event) { return .toggleLarge }
         if AppShortcut.newTab.matches(event) { return .newTab }
         if AppShortcut.toggleTerminal.matches(event) { return .toggleMode }
         if AppShortcut.previousTab.matches(event) { return .previous }

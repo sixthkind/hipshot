@@ -98,7 +98,8 @@ Defaults are below; all of them except Esc, ⌘W, ⌘, and the text-entry keys c
 | Esc | hide the panel |
 | ⌘N | new chat (new terminal tab in terminal mode) |
 | ⌘Y | history popover (↑/↓ select, ↩ open, ⌘⌫ delete) |
-| ⌘F | find in chat (⌘G / ⇧⌘G or ↑/↓ to step, Esc to close) |
+| ⌘F | expand the panel to a large part of the screen, and back (a bigger window, not macOS full screen; the choice is remembered until you turn it off) |
+| ⌥⌘F | find in chat (⌘G / ⇧⌘G or ↑/↓ to step, Esc to close) |
 | ⌘E | large draft editor |
 | ⌘↩ | send |
 | ⌘P | pin the panel open |

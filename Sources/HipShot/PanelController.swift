@@ -251,6 +251,9 @@ final class PanelController: NSObject, NSWindowDelegate {
             let terminalOn = UserDefaults.standard.bool(forKey: "terminalEnabled")
             let terminals = TerminalSessionStore.shared
             switch shortcut {
+            case .toggleLarge:
+                guard self.canToggleLarge else { return false }
+                self.toggleLarge()
             case .newTab:
                 // Terminal mode only; in chat ⌘T is not ours.
                 guard terminalOn, self.state.mode == .terminal else { return false }
@@ -415,6 +418,9 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func show() {
         resetChatIfIdle()
+        // Start from the normal frame; the expanded size, if chosen, is applied
+        // below once the panel is laid out and before it is shown.
+        snapOutOfLarge()
         isHiding = false
         // The panel is back: the extension has nothing left to say. Opening
         // grows from its shape rather than from the bare notch.
@@ -436,6 +442,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             setContentHeight(compactContentHeight, animated: false)
         }
         position()
+        enterLargeInstantly()
         panel.alphaValue = 0
         OverlaySpace.shared?.prepareToShow()
         panel.makeKeyAndOrderFront(nil)
@@ -474,6 +481,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard panel.isVisible, !isHiding else { return }
         isHiding = true
         lastClosedAt = Date()
+        finishLargeAnimationNow()
         if let anchor = notchAnchor {
             hideIntoNotch(anchor)
             return
@@ -509,7 +517,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// Shows the island's resize grip on its bottom edge when the notch panel
     /// is open with a conversation (an empty chat sizes itself to its content).
     private func updateResizeHandle(hasMessages: Bool? = nil) {
-        let wanted = notchAnchor != nil && panel.isVisible && !isHiding && !islandAnimating
+        let wanted = notchAnchor != nil && panel.isVisible && !isHiding && !islandAnimating && !sizeLocked
             && (hasMessages ?? !isCompact)
         if wanted {
             let island = hostingView.frame
@@ -625,6 +633,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             if abs(fit - content) > 1 { place(content: fit) }
         }
 
+        enterLargeInstantly()
         panel.alphaValue = 1
         OverlaySpace.shared?.prepareToShow()
         panel.makeKeyAndOrderFront(nil)
@@ -911,8 +920,26 @@ final class PanelController: NSObject, NSWindowDelegate {
     // MARK: - Dynamic height (compact ↔ expanded)
 
     private func emptinessChanged(_ empty: Bool) {
+        // An empty chat is sized to its content, which an expanded panel is not.
+        if empty && sizeLocked {
+            if notchAnchor != nil, panel.isVisible, !isHiding {
+                shrinkNotchToCompact()
+            } else {
+                snapOutOfLarge()
+            }
+        }
         // `empty` is the new state: the message list may not show it yet.
         updateResizeHandle(hasMessages: !empty)
+        if !empty, expandedPreferred, !isLarge, panel.isVisible, !isHiding, !islandAnimating {
+            // The first message of a chat, with the expanded size chosen: grow
+            // straight to it from the compact size.
+            lastRestoreTick = chatStore.restoreTick
+            preLargeFrame = notchAnchor == nil ? expandedNormalFrame() : nil
+            isLarge = true
+            resizeHandle.isHidden = true
+            animateFrame(to: largeFrame(), opening: true) {}
+            return
+        }
         if !empty {
             // Restoring a chat from history is the 5d sequence: the popover has
             // already animated out, so the growth gets its own slower spring-like
@@ -970,7 +997,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let maximum = expandedHeight
         let target = min(max(fitWanted ?? maximum, Self.notchFitMinHeight), maximum)
         notchFitHeight = target
-        guard panel.isVisible, !isHiding, !islandAnimating, !userResizing else { return }
+        guard panel.isVisible, !isHiding, !islandAnimating, !userResizing, !sizeLocked else { return }
         let current = panel.contentRect(forFrameRect: panel.frame).height - notchExtraHeight
         guard abs(current - target) > 2 else { return }
         let restoring = fitIsRestore
@@ -1000,6 +1027,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         duration: CFTimeInterval = 0.15,
         timing: CAMediaTimingFunction = CAMediaTimingFunction(name: .easeOut)
     ) {
+        guard !sizeLocked else { return }
         // Notch style: the empty camera strip sits on top of the chat's height.
         let contentHeight = contentHeight + notchExtraHeight
         let currentContent = panel.contentRect(forFrameRect: panel.frame)
@@ -1020,6 +1048,214 @@ final class PanelController: NSObject, NSWindowDelegate {
         } else {
             panel.setFrame(newFrame, display: panel.isVisible)
         }
+    }
+
+    // MARK: - Expanded size (⌘F)
+
+    /// The panel grown to a large part of the screen, until it is closed or
+    /// toggled back. Not a macOS full screen: just a bigger window.
+    private(set) var isLarge = false
+    /// The floating panel's frame before it grew, to shrink back to.
+    private var preLargeFrame: NSRect?
+    private var largeTimer: Timer?
+    private var largeAnimationEnd: (() -> Void)?
+    /// While expanded (and while the spring plays) the chat's own height
+    /// reports must not resize the window.
+    private var sizeLocked: Bool { isLarge || largeTimer != nil }
+
+    /// The user's choice, kept across closes and launches until they turn it
+    /// off. It only takes effect while the chat has messages (or the terminal
+    /// is up): an empty chat is sized to its content and shows normal size,
+    /// then grows when the first message arrives.
+    private var expandedPreferred: Bool {
+        get { UserDefaults.standard.bool(forKey: "panelExpanded") }
+        set { UserDefaults.standard.set(newValue, forKey: "panelExpanded") }
+    }
+
+    var canToggleLarge: Bool {
+        panel.isVisible && !isHiding && !islandAnimating && !userResizing
+    }
+
+    /// Sets the expanded size with no animation, before the panel is shown.
+    private func enterLargeInstantly() {
+        guard expandedPreferred, !isLarge, !isCompact else { return }
+        preLargeFrame = panel.frame
+        isLarge = true
+        panel.setFrame(largeFrame(), display: false)
+        panel.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    func toggleLarge() {
+        guard canToggleLarge else { return }
+        expandedPreferred.toggle()
+        if isLarge {
+            let target = normalFrame()
+            animateFrame(to: target, opening: false) { [weak self] in
+                guard let self else { return }
+                self.isLarge = false
+                self.preLargeFrame = nil
+                self.updateResizeHandle()
+                self.applyFit()
+            }
+        } else if expandedPreferred, !isCompact {
+            preLargeFrame = panel.frame
+            isLarge = true
+            resizeHandle.isHidden = true
+            animateFrame(to: largeFrame(), opening: true) {}
+        }
+    }
+
+    private var currentScreen: NSScreen {
+        if let anchor = notchAnchor,
+           let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchor.rect) }) { return screen }
+        return panel.screen ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    /// The notch style's window frame for an island body of `body` (the chat's
+    /// own width, and its height below the camera strip).
+    private func notchWindowFrame(body: CGSize, anchor: NotchAnchor, screen: NSScreen) -> NSRect {
+        let margin = Self.notchMargin
+        let size = panel.frameRect(forContentRect: NSRect(
+            x: 0, y: 0,
+            width: body.width + NotchOutline.shoulder * 2 + margin * 2,
+            height: body.height + anchor.topInset + margin
+        )).size
+        return notchFrame(
+            width: min(size.width, screen.frame.width),
+            height: min(size.height, screen.frame.height),
+            anchor: anchor, screen: screen
+        )
+    }
+
+    /// Where the expanded panel goes: notch style, 60% of the screen's width
+    /// and 70% of its height, hanging from the notch; floating, 85% of the
+    /// usable area, centered.
+    private func largeFrame() -> NSRect {
+        let screen = currentScreen
+        if let anchor = notchAnchor {
+            let frame = screen.frame
+            let margin = Self.notchMargin
+            let width = max(frame.width * 0.6, panelWidth)
+            let total = frame.height * 0.7
+            return notchWindowFrame(
+                body: CGSize(width: min(width, frame.width - NotchOutline.shoulder * 2 - margin * 2),
+                             height: total - anchor.topInset - margin),
+                anchor: anchor, screen: screen
+            )
+        }
+        let visible = screen.visibleFrame
+        let size = CGSize(width: max(visible.width * 0.85, Self.minWidth),
+                          height: max(visible.height * 0.85, Self.expandedMinHeight))
+        return NSRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2,
+                      width: size.width, height: size.height)
+    }
+
+    /// The floating panel's expanded-state size before it grows, top-anchored
+    /// where the compact panel is now: what shrinking back returns to.
+    private func expandedNormalFrame() -> NSRect {
+        let size = panel.frameRect(forContentRect: NSRect(x: 0, y: 0, width: panelWidth, height: expandedHeight)).size
+        let frame = panel.frame
+        return NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height)
+    }
+
+    /// The size the panel has when not expanded.
+    private func normalFrame() -> NSRect {
+        if let anchor = notchAnchor {
+            let content = min(notchFitHeight ?? expandedHeight, expandedHeight)
+            return notchWindowFrame(body: CGSize(width: panelWidth, height: content), anchor: anchor, screen: currentScreen)
+        }
+        return preLargeFrame ?? panel.frame
+    }
+
+    /// Spring the window to `target` with the notch opening's springs (a
+    /// bounce growing, none shrinking). The window frame is stepped from a
+    /// timer rather than animated by AppKit, because the spring overshoots.
+    private func animateFrame(to target: NSRect, opening: Bool, completion: @escaping () -> Void) {
+        finishLargeAnimationNow()
+        let start = panel.frame
+        guard !reduceMotion, panel.isVisible else {
+            panel.setFrame(target, display: true)
+            completion()
+            return
+        }
+        let motion = IslandMotion.frames(from: start.size, to: target.size, opening: opening)
+        let begin = CACurrentMediaTime()
+        let anchor = notchAnchor
+        let screen = currentScreen
+        func progress(_ value: CGFloat, _ from: CGFloat, _ to: CGFloat) -> CGFloat {
+            abs(to - from) < 0.5 ? 1 : (value - from) / (to - from)
+        }
+        func frame(at index: Int) -> NSRect {
+            let size = motion.frames[min(index, motion.frames.count - 1)].size
+            if let anchor { return notchFrame(width: size.width, height: size.height, anchor: anchor, screen: screen) }
+            let pw = progress(size.width, start.width, target.width)
+            let ph = progress(size.height, start.height, target.height)
+            let left = start.minX + (target.minX - start.minX) * pw
+            let top = start.maxY + (target.maxY - start.maxY) * ph
+            return NSRect(x: left, y: top - size.height, width: size.width, height: size.height)
+        }
+        programmaticResizes += 1
+        largeAnimationEnd = { [weak self] in
+            guard let self else { return }
+            self.panel.setFrame(target, display: true)
+            self.programmaticResizes -= 1
+            completion()
+        }
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let index = Int((CACurrentMediaTime() - begin) * 120)
+                if index >= motion.frames.count - 1 {
+                    self.finishLargeAnimationNow()
+                } else {
+                    self.panel.setFrame(frame(at: index), display: true)
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        largeTimer = timer
+    }
+
+    /// Ends a running spring at its destination.
+    private func finishLargeAnimationNow() {
+        guard let timer = largeTimer else { return }
+        timer.invalidate()
+        largeTimer = nil
+        let end = largeAnimationEnd
+        largeAnimationEnd = nil
+        end?()
+    }
+
+    /// Notch style, new chat while expanded: spring back to the compact island,
+    /// the way it looks when opened on a new chat. The first message then grows
+    /// it out again (emptinessChanged). The expanded choice is kept.
+    private func shrinkNotchToCompact() {
+        guard let anchor = notchAnchor else { return }
+        finishLargeAnimationNow()
+        guard isLarge else { return }
+        resizeHandle.isHidden = true
+        let target = notchWindowFrame(
+            body: CGSize(width: panelWidth, height: compactContentHeight),
+            anchor: anchor, screen: currentScreen
+        )
+        animateFrame(to: target, opening: false) { [weak self] in
+            guard let self else { return }
+            self.isLarge = false
+            self.preLargeFrame = nil
+            self.updateResizeHandle()
+        }
+    }
+
+    /// Back to normal size with no animation: for a close or an emptied chat.
+    private func snapOutOfLarge() {
+        finishLargeAnimationNow()
+        guard isLarge else { return }
+        isLarge = false
+        let frame = preLargeFrame
+        preLargeFrame = nil
+        // Notch style places itself on every show; floating goes back to its own frame.
+        if notchAnchor == nil, let frame { panel.setFrame(frame, display: false) }
+        updateResizeHandle()
     }
 
     // MARK: - NSWindowDelegate
@@ -1094,7 +1330,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     // happens before the panel is visible and is excluded by the guard.
     func windowDidMove(_ notification: Notification) {
         // The notch style has no position of its own to remember.
-        guard panel.isVisible, !isHiding, notchAnchor == nil else { return }
+        guard panel.isVisible, !isHiding, notchAnchor == nil, !sizeLocked else { return }
         let frame = panel.frame
         savedTopLeft = NSPoint(x: frame.origin.x, y: frame.maxY)
     }
@@ -1109,6 +1345,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         // Only a user's drag chooses a size (see programmaticResizes).
         guard userLiveResize else { return }
         userLiveResize = false
+        // The expanded size is a mode, not the user's preferred size.
+        guard !isLarge else { return }
         let content = panel.contentRect(forFrameRect: panel.frame)
         // Width persists from either state; the height only means something when
         // there are messages (the compact height is content-driven, not chosen).

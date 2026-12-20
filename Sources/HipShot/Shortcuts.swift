@@ -11,7 +11,7 @@ extension KeyboardShortcuts.Name {
 /// fire while the panel is key (the global toggle is the one system-wide hotkey),
 /// so they are never registered with Carbon.
 enum AppShortcut: String, CaseIterable, Identifiable {
-    case newChat, history, pin, editor, find, findNext, findPrevious, send
+    case newChat, history, pin, editor, expand, find, findNext, findPrevious, send
     case newTab, toggleTerminal, previousTab, nextTab
 
     var id: String { rawValue }
@@ -23,7 +23,9 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .history: return .init(.y, modifiers: cmd)
         case .pin: return .init(.p, modifiers: cmd)
         case .editor: return .init(.e, modifiers: cmd)
-        case .find: return .init(.f, modifiers: cmd)
+        case .expand: return .init(.f, modifiers: cmd)
+        // ⌘F is the expand shortcut; Find moved to ⌥⌘F. A Find binding the user recorded themselves is kept.
+        case .find: return .init(.f, modifiers: [.command, .option])
         case .findNext: return .init(.g, modifiers: cmd)
         case .findPrevious: return .init(.g, modifiers: [.command, .shift])
         case .send: return .init(.return, modifiers: cmd)
@@ -71,6 +73,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .history: "Recent chats"
         case .pin: "Keep on top"
         case .editor: "Expand / close editor"
+        case .expand: "Expand / shrink panel"
         case .find: "Find in chat"
         case .findNext: "Next match"
         case .findPrevious: "Previous match"

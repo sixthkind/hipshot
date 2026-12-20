@@ -3008,6 +3008,147 @@ if CommandLine.arguments.contains("--smoke-firstrun") {
     }
 }
 
+// Expand (⌘F): the panel grows with the notch's springs, in both styles, stays
+// on screen, goes back to exactly its old frame, and never saves the big size
+// as the user's. Needs a stored chat (an empty chat has nothing to expand).
+if CommandLine.arguments.contains("--smoke-large") {
+    let launchDelegate = MainActor.assumeIsolated { AppDelegate() }
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.delegate = launchDelegate
+        app.setActivationPolicy(.accessory)
+        let defaults = UserDefaults.standard
+        let keys = [AppDelegate.hasLaunchedKey, "panelPinned", PanelStyle.key, NewChatTimeout.key, "panelWidth", "panelExpandedHeight", "panelTopLeft", "panelExpanded"]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defaults.set(true, forKey: AppDelegate.hasLaunchedKey)
+        defaults.set(NewChatTimeout.never.rawValue, forKey: NewChatTimeout.key) // keep the stored chat open
+        defaults.set(false, forKey: "panelExpanded")
+        launchDelegate.panelState.pinned = true
+        func restore() {
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        let controller = launchDelegate.smokePanelController
+        guard let recent = controller.chatStore.recent.first else {
+            print("skip: no stored chat to expand")
+            restore(); exit(0)
+        }
+        var failures: [String] = []
+        func check(_ ok: Bool, _ law: String) {
+            print("\(ok ? "ok  " : "FAIL") \(law)")
+            if !ok { failures.append(law) }
+        }
+        func step(_ delay: TimeInterval, _ body: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(body) }
+        }
+        var panel: NSWindow? { app.windows.first { $0 is FloatingPanel } }
+        func open() { _ = launchDelegate.applicationShouldHandleReopen(app, hasVisibleWindows: false) }
+        func near(_ a: NSRect, _ b: NSRect) -> Bool {
+            abs(a.minX - b.minX) < 1.5 && abs(a.minY - b.minY) < 1.5 && abs(a.width - b.width) < 1.5 && abs(a.height - b.height) < 1.5
+        }
+        var before = NSRect.zero
+        var samples: [CGFloat] = []
+        var t = 0.0
+        func round(_ style: PanelStyle, startAt: TimeInterval, then next: @escaping @MainActor () -> Void) {
+            step(startAt) {
+                // A style change closes an open panel; let that settle first.
+                defaults.set(style.rawValue, forKey: PanelStyle.key)
+                launchDelegate.hidePanel()
+            }
+            step(startAt + 0.8) {
+                open()
+            }
+            step(startAt + 1.3) {
+                controller.chatStore.loadConversation(recent.id)
+            }
+            step(startAt + 2.6) {
+                guard let panel else { check(false, "\(style): panel exists"); return }
+                before = panel.frame
+                check(controller.canToggleLarge, "\(style): a chat can be expanded")
+                samples = []
+                controller.toggleLarge()
+                let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { _ in
+                    MainActor.assumeIsolated { if let p = panel as NSWindow? { samples.append(p.frame.height) } }
+                }
+                step(0.9) { timer.invalidate() }
+            }
+            step(startAt + 3.8) {
+                guard let panel, let screen = panel.screen else { return }
+                let big = panel.frame
+                check(controller.isLarge, "\(style): expanded")
+                check(big.width > before.width + 50 && big.height > before.height + 50, "\(style): bigger (\(Int(big.width))×\(Int(big.height)) from \(Int(before.width))×\(Int(before.height)))")
+                check(big.width < screen.frame.width && big.height < screen.frame.height, "\(style): not the whole screen")
+                check(screen.frame.insetBy(dx: -1, dy: -1).contains(big), "\(style): fully on screen")
+                if style == .floating, let top = samples.max() { check(top > big.height + 1, "\(style): the spring overshoots (bounce)") }
+                check(defaults.double(forKey: "panelWidth") != big.width, "\(style): the big size is not saved as the user's")
+                controller.toggleLarge()
+            }
+            step(startAt + 5.0) {
+                guard let panel else { return }
+                check(!controller.isLarge, "\(style): back to normal")
+                check(near(panel.frame, before), "\(style): same frame as before (\(panel.frame) vs \(before))")
+                // The choice lasts: expand, close, reopen: still expanded.
+                controller.toggleLarge()
+            }
+            step(startAt + 5.8) {
+                launchDelegate.hidePanel()
+            }
+            step(startAt + 6.4) {
+                open()
+            }
+            step(startAt + 7.2) {
+                guard let panel else { return }
+                check(controller.isLarge, "\(style): reopens expanded after being closed expanded")
+                check(panel.frame.width > before.width + 50, "\(style): reopened frame is large (\(Int(panel.frame.width))×\(Int(panel.frame.height)))")
+                // Turning it off lasts too.
+                controller.toggleLarge()
+            }
+            step(startAt + 8.4) {
+                launchDelegate.hidePanel()
+            }
+            step(startAt + 9.0) {
+                open()
+            }
+            step(startAt + 9.8) {
+                guard let panel else { return }
+                check(!controller.isLarge, "\(style): reopens normal after being turned off")
+                check(near(panel.frame, before), "\(style): reopened frame is the normal one")
+                // New chat while expanded: shrink to the compact panel, then
+                // grow back out when a chat has messages again.
+                controller.toggleLarge()
+            }
+            step(startAt + 11.2) {
+                controller.chatStore.newChat()
+            }
+            step(startAt + 12.4) {
+                guard let panel else { return }
+                check(panel.frame.width < before.width + 2, "\(style): new chat while expanded shrinks the width (\(Int(panel.frame.width)) vs normal \(Int(before.width)))")
+                check(panel.frame.height < before.height, "\(style): and the height (\(Int(panel.frame.height)))")
+                controller.chatStore.loadConversation(recent.id)
+            }
+            step(startAt + 13.6) {
+                guard let panel else { return }
+                check(controller.isLarge && panel.frame.width > before.width + 50, "\(style): the next chat grows back out (\(Int(panel.frame.width))×\(Int(panel.frame.height)))")
+                controller.toggleLarge()
+            }
+            step(startAt + 14.8) {
+                launchDelegate.hidePanel()
+                next()
+            }
+        }
+        step(0.4) { _ = t }
+        round(.floating, startAt: 0.5) {
+            round(.notch, startAt: 0.2) {
+                restore()
+                print(failures.isEmpty ? "PASS" : "FAIL: \(failures.joined(separator: "; "))")
+                exit(failures.isEmpty ? 0 : 1)
+            }
+        }
+        app.run()
+    }
+}
+
 // New chat after inactivity: the preset table decides whether a panel that was
 // closed for N seconds opens on a new chat. Pure logic, no app launch.
 if CommandLine.arguments.contains("--smoke-idle-newchat") {

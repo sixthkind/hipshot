@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func hidePanel() { panelController.hide() }
     /// Smoke harness: pinning turns off the focus-loss auto-hide.
     var panelState: PanelState { panelController.state }
+    var smokePanelController: PanelController { panelController } // smoke harness only
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppShortcut.removeLegacyGlobalRegistrations()
