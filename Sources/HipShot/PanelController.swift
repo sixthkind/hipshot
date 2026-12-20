@@ -37,6 +37,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// of the run loop; `fitScheduled` coalesces a burst of them.
     private var fitWanted: CGFloat?
     private var fitScheduled = false
+    /// The height the chat itself last asked for (the terminal always asks for the
+    /// maximum). Kept apart from `fitWanted`, which holds whichever mode reported
+    /// last, so a switch can aim at the NEW mode's height straight away.
+    private var chatFitWanted: CGFloat?
     /// True while the island's open/close spring plays: a resize now would
     /// fight the keyframes, so it waits for the end.
     private var islandAnimating = false
@@ -1019,6 +1023,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private func fitHeightChanged(_ wanted: CGFloat?) {
         guard notchAnchor != nil, !isCompact else { return }
         fitWanted = wanted
+        if state.mode == .chat { chatFitWanted = wanted }
         guard !fitScheduled else { return }
         fitScheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -1136,6 +1141,12 @@ final class PanelController: NSObject, NSWindowDelegate {
             resizeHandle.isHidden = true
             animateFrame(to: largeFrame(), opening: true) {}
         } else if !wanted && isLarge {
+            // Aim at the new mode's own height now, and tell the fit logic the same,
+            // so nothing is left to correct when the spring ends (no second step).
+            if notchAnchor != nil {
+                fitWanted = state.mode == .terminal ? nil : chatFitWanted
+                notchFitHeight = notchContentHeight(for: state.mode)
+            }
             animateFrame(to: normalFrame(), opening: false) { [weak self] in
                 guard let self else { return }
                 self.isLarge = false
@@ -1235,9 +1246,18 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     /// The size the panel has when not expanded.
+    /// The notch panel's content height for `mode`: what `applyFit()` would settle
+    /// on once that mode has reported. The terminal fills the maximum; the chat
+    /// fits its transcript (the maximum until it has reported one).
+    private func notchContentHeight(for mode: PanelMode) -> CGFloat {
+        let maximum = expandedHeight
+        let wanted: CGFloat? = mode == .terminal ? nil : chatFitWanted
+        return min(max(wanted ?? maximum, Self.notchFitMinHeight), maximum)
+    }
+
     private func normalFrame() -> NSRect {
         if let anchor = notchAnchor {
-            let content = min(notchFitHeight ?? expandedHeight, expandedHeight)
+            let content = notchContentHeight(for: state.mode)
             return notchWindowFrame(body: CGSize(width: panelWidth, height: content), anchor: anchor, screen: currentScreen)
         }
         return preLargeFrame ?? panel.frame

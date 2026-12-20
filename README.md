@@ -4,29 +4,48 @@
 ![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-blue)
 ![Latest release](https://img.shields.io/github/v/release/sixthkind/hipshot)
 
-<img src="Resources/icon.png" alt="Resources icon" width="150"/>
+<p align="center"><img src="Resources/icon.png" alt="Resources icon" width="150"/></p>
 
-HipShot is a small macOS panel for quick AI chats and a terminal, one hotkey away. It's meant for short, often throwaway conversations that don't need a frontier model, so it works well with lighter, locally run ones.
+HipShot is a small macOS panel for quick AI chats and a terminal, always there for those *quickfire* answers you don't want to commit a whole claude session to.
 
+## Chat
+
+Press a global hotkey (default **⌥Space**) to talk to your robot buddy from anywhere.
+
+<p align="center"><img src="Resources/screenshot1.png" width="720" alt="HipShot panel over a desktop"></p>
+
+It *shoots* out of your notch to answer anything you need. No more switching to a dedicated window to get a quick answer.
+
+It works well with locally run models in ollama, or lightweight/free cloud models (like openrouter/free)
+
+## Terminal
+Once you try it, you'll be pretty annoyed that the big labs keep their expensive frontier model subscriptions locked to their own apps -- Which Is why I added a terminal, letting you launch your favorite coding harness. Run claude code, codex, opencode, or any other command line interface straight from your macbook's beautiful notch.
+
+<p align="center"><img src="Resources/screenshot2.png" width="720" alt="HipShot panel over a desktop"></p>
+
+There's status indicator in your notch, so you can monitor your little bots, and know when they need some attention.
+
+
+## Panel
 Press a global hotkey (default **⌥Space**) and the panel appears with the input already focused. Pin it to keep a conversation on screen as a reference while you work.
 
-<p align="center"><img src="Resources/screenshot.png" width="720" alt="HipShot panel over a desktop"></p>
+<p align="center"><img src="Resources/screenshot3.png" width="720" alt="HipShot panel over a desktop"></p>
 
 
 ## Features
 
-- **Instant panel** — a non-activating `NSPanel`, so showing it never steals focus from the app underneath and dismissing it returns focus immediately. Remembers where you last dragged it, and can be pinned open.
-- **Any OpenAI-compatible provider** — OpenAI, OpenRouter, or any custom endpoint, plus local models via Ollama or LM Studio (no API key needed). Switch provider and model from a pill in the panel header.
-- **Slash commands** — your own prompt templates with a `{input}` placeholder and an autocomplete popup when the draft starts with `/`.
-- **Retry the last answer** — with a different model if you like: switch the pill, press Retry. *Edit prompt* puts your last message back in the composer instead, and **↑** in an empty composer walks back through prompts you've sent.
-- **See the thinking** — while a reasoning model works, its thoughts scroll in a small window you can expand; once the answer lands they fold into a collapsed *Reasoning* section above it.
-- **Search your chats** — ⌘Y searches what was actually said, not just chat titles, and shows the matching line.
-- **Large editor** — the input capsule morphs into a full draft editor for longer prompts.
-- **Your own shortcuts** — the global hotkey and every in-panel shortcut can be re-recorded in Settings › Shortcuts.
-- **New chat after a break** (Settings › General › New Chat) — reopening HipShot after it has been closed for a while starts a fresh chat; the old one stays in History. Choose Every time, 1, 5 (default), 10 or 30 minutes, 1, 2 or 6 hours, or Never. Terminal mode is not affected.
-- **Liquid-glass look** on macOS 26 (translucent panel with an adjustable tint), a solid fallback below that, Light/Dark/Auto appearance, four accent presets plus a custom color picker, and full support for Reduce Motion / Reduce Transparency.
-- **Notch panel style** (Settings › General › Panel) — the panel drops down from the top of the screen, out of the notch on MacBooks, as a black island with the header pills either side of the notch. It grows with the conversation, has a resize grip, stays put when you switch desktops, and shows a small status extension next to the notch while a reply streams or finishes in the background.
-- **Terminal mode** (on by default; turn it off in Settings › Terminal) — a real terminal in the panel, in both styles, for Claude Code, Codex, opencode or anything else you run in a shell. Terminals open as tabs in the folder the current tab is in; the tab shows the running program's title, or the folder name before one starts. An optional quick-start mode instead asks for a folder and offers buttons that type a command such as `claude` into the new shell. Sessions keep running while the panel is hidden, and end when you close them or quit HipShot. It runs with your own privileges, exactly like Terminal.app; HipShot stores nothing it prints. Built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
+- **Instant panel** 
+- **Any OpenAI-compatible provider** 
+- **Slash commands** 
+- **Retry the last answer** 
+- **See the thinking** 
+- **Search your chats** 
+- **Large editor** 
+- **Your own shortcuts** 
+- **New chat after a break** 
+- **Liquid-glass** 
+- **Notch panel style** 
+- **Terminal mode**
 
 ## Install
 
@@ -34,10 +53,10 @@ Download the latest `HipShot-x.y.z.dmg` from [Releases](https://github.com/sixth
 
 The app is self-signed and **not notarized** (there is no paid Apple Developer account behind it), so macOS blocks the first launch with a "cannot be opened" or "could not verify" warning. This is a one-time step, and you only need one of these:
 
-- Open **System Settings › Privacy & Security**, scroll to the message about HipShot, and click **Open Anyway**. (Right-click › Open no longer bypasses the warning on current macOS.)
+- Open **System Settings › Privacy & Security**, scroll to the message about HipShot, and click **Open Anyway**.
 - Or run `xattr -dr com.apple.quarantine /Applications/HipShot.app` in Terminal, then open the app as normal.
 
-When a program in HipShot's terminal first touches a protected folder (Desktop, Documents, Downloads), macOS asks once whether HipShot may access it. The answer is kept across updates.
+When a program in HipShot's terminal first touches a protected folder (Desktop, Documents, Downloads), macOS asks once whether HipShot may access it.
 
 Each release publishes a `.sha256` file next to the DMG. To check your download, run `shasum -a 256 -c HipShot-x.y.z.dmg.sha256` in the folder it's in. If you would rather not bypass the warning at all, [build from source](#build-from-source): a build you make yourself opens without it.
 
@@ -67,14 +86,12 @@ There is no Xcode project — it's plain SwiftPM (`Package.swift`) plus `scripts
 Open Settings from the menu bar icon or **⌘,** inside the panel. It has five tabs:
 
 - **General** — appearance, accent color, panel style (floating or notch), whether chat and terminal remember their expanded size separately, glass tint, and update checks.
-- **Providers** — pick a preset or add a custom OpenAI-compatible endpoint, paste an API key, and fetch the model list. **Add Provider…** also offers a *Free tiers* section (Groq, Google Gemini, Mistral, Cerebras, NVIDIA NIM, Cohere, Hugging Face) that fills in the right base URL and links to where you get a key. **Web Search** sits below the provider list: turn web access on or off and choose the engine. Tavily and Brave need a key; DuckDuckGo doesn't. ChatGPT-subscription access has two separate presets:
-    - *OpenAI (Codex app-server)*: preferred. You must install and update Codex yourself, run `codex login` in Terminal, and make sure HipShot can find the `codex` executable (an explicit path field is available). HipShot only starts the local app-server; it does not install Codex or own or copy its login.
-    - *OpenAI subscription (unofficial)*: the direct OAuth flow. It opens your browser and needs port 1455 during sign-in. Because it calls a backend not documented for third-party apps, it may break and may carry account or terms risk.
+- **Providers** — pick a preset or add a custom OpenAI-compatible endpoint, paste an API key, and fetch the model list.
 - **Commands** — edit the system prompt and define slash commands.
 - **Shortcuts** — record the global hotkey and every in-panel shortcut (see [Keyboard shortcuts](#keyboard-shortcuts)).
 - **Terminal** — turn terminal mode on, choose the shell, and set the quick-start programs.
 
-HipShot checks GitHub Releases once a day and tells you in Settings › General (and in the menu bar icon's menu) when a newer version exists. It never downloads or installs anything — you update by opening the release page and dragging the new build to Applications, the same way you installed it. Turn the check off in Settings › General.
+HipShot checks GitHub Releases once a day and tells you in Settings › General (and in the menu bar icon's menu) when a newer version exists.
 
 Local models need no key at all: run Ollama and pick its preset, or point a custom endpoint at LM Studio's server.
 

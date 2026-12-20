@@ -3276,12 +3276,46 @@ if CommandLine.arguments.contains("--smoke-separate-sizes") {
         }
         var panel: NSWindow? { app.windows.first { $0 is FloatingPanel } }
         func open() { _ = launchDelegate.applicationShouldHandleReopen(app, hasVisibleWindows: false) }
+        /// Samples the window height from now for 1.1 s. A mode switch must go
+        /// straight to the new size: a shrink never dips below where it ends, and a
+        /// grow never goes past it by more than the spring's overshoot. (The bug:
+        /// it first sprang to the OTHER mode's height, then moved again.)
+        func watchHeight(_ label: String) {
+            let startHeight = panel?.frame.height ?? 0
+            var lo = startHeight, hi = startHeight
+            let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard let h = panel?.frame.height else { return }
+                    lo = min(lo, h); hi = max(hi, h)
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            step(1.1) {
+                timer.invalidate()
+                let end = panel?.frame.height ?? 0
+                if end < startHeight {
+                    check(lo >= end - 3, "\(label): shrinks straight to \(Int(end)) (lowest point \(Int(lo)))")
+                } else {
+                    check(hi <= end + 14, "\(label): grows straight to \(Int(end)) (highest point \(Int(hi)))")
+                }
+            }
+        }
         func big(_ f: NSRect, _ than: NSRect) -> Bool { f.width > than.width + 50 && f.height > than.height + 50 }
         func run(_ style: PanelStyle, at start: TimeInterval, then next: @escaping @MainActor () -> Void) {
+            // Steps are chained: each waits its gap after the previous one ACTUALLY ran,
+            // so a slow step (loading a big chat) cannot squeeze the waits after it.
+            var queue: [(TimeInterval, @MainActor () -> Void)] = []
+            var lastX = 0.0
+            func at(_ x: Double, _ body: @escaping @MainActor () -> Void) { queue.append((x - lastX, body)); lastX = x }
+            func play(_ index: Int = 0) {
+                guard index < queue.count else { return }
+                let (gap, body) = queue[index]
+                step(gap) { body(); play(index + 1) }
+            }
             var normal = NSRect.zero
             var large = NSRect.zero
             var terminalNormal = NSRect.zero
-            step(start) {
+            at(0) {
                 defaults.set(style.rawValue, forKey: PanelStyle.key)
                 defaults.set(true, forKey: PanelController.separateSizesKey)
                 defaults.set(false, forKey: PanelController.expandedKey)
@@ -3289,58 +3323,61 @@ if CommandLine.arguments.contains("--smoke-separate-sizes") {
                 state.mode = .chat
                 launchDelegate.hidePanel()
             }
-            step(start + 0.8) { open() }
-            step(start + 1.3) { controller.chatStore.loadConversation(recent.id) }
-            step(start + 2.6) {
+            at(0.8) { open() }
+            at(1.3) { controller.chatStore.loadConversation(recent.id) }
+            at(2.6) {
                 guard let panel else { return }
                 normal = panel.frame
                 controller.toggleLarge() // chat: expanded
             }
-            step(start + 4.0) {
+            at(4.0) {
                 guard let panel else { return }
                 large = panel.frame
                 check(controller.isLarge && big(large, normal), "\(style): chat expanded (\(Int(large.width))×\(Int(large.height)))")
                 state.mode = .terminal
             }
-            step(start + 5.4) {
+            at(5.4) {
                 // The terminal has made no choice of its own yet: it follows the chat's.
                 check(controller.isLarge, "\(style): terminal with no choice of its own follows the shared one")
                 controller.toggleLarge() // terminal: normal
             }
-            step(start + 6.8) {
+            at(6.8) {
                 guard let panel else { return }
                 terminalNormal = panel.frame
                 check(!controller.isLarge && !big(panel.frame, normal), "\(style): terminal shrunk on its own (\(Int(panel.frame.width))×\(Int(panel.frame.height)))")
+                watchHeight("\(style) terminal → chat")
                 state.mode = .chat
             }
-            step(start + 8.2) {
+            at(8.2) {
                 guard let panel else { return }
                 check(controller.isLarge && big(panel.frame, terminalNormal), "\(style): back to chat: the panel grows to chat's expanded size")
+                watchHeight("\(style) chat → terminal")
                 state.mode = .terminal
             }
-            step(start + 9.6) {
+            at(9.6) {
                 guard let panel else { return }
                 check(!controller.isLarge && !big(panel.frame, normal), "\(style): back to terminal: the panel shrinks to terminal's size")
                 // Setting off: one choice (chat's, expanded) covers both.
                 defaults.set(false, forKey: PanelController.separateSizesKey)
                 state.mode = .chat
             }
-            step(start + 11.0) {
+            at(11.0) {
                 check(controller.isLarge, "\(style): setting off, chat: expanded")
                 state.mode = .terminal
             }
-            step(start + 12.4) {
+            at(12.4) {
                 check(controller.isLarge, "\(style): setting off, terminal: expanded too (shared choice)")
                 controller.toggleLarge() // shared choice: off
             }
-            step(start + 13.8) {
+            at(13.8) {
                 state.mode = .chat
             }
-            step(start + 15.0) {
+            at(15.0) {
                 check(!controller.isLarge, "\(style): setting off: turning it off in terminal turned it off for chat")
                 launchDelegate.hidePanel()
                 next()
             }
+            play()
         }
         run(.floating, at: 0.5) {
             run(.notch, at: 0.5) {
