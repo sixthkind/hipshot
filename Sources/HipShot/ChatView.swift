@@ -60,7 +60,7 @@ struct ChatView: View {
     /// grow-with-content sizing. A class on purpose: a measurement lands on
     /// every streamed line and must not re-evaluate body.
     @State private var fitBox = FitBox()
-    @AppStorage("terminalEnabled") private var terminalEnabled = false
+    @AppStorage(AppDefaults.terminalEnabledKey) private var terminalEnabled = AppDefaults.terminalEnabledDefault
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

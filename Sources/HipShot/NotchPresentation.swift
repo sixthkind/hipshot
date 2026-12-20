@@ -11,8 +11,11 @@ enum PanelStyle: String, CaseIterable, Identifiable {
 
     static let key = "panelStyle"
 
+    /// What a fresh install uses. A saved choice always wins.
+    static let defaultStyle = PanelStyle.notch
+
     static var current: PanelStyle {
-        PanelStyle(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .floating
+        PanelStyle(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? defaultStyle
     }
 
     var id: String { rawValue }

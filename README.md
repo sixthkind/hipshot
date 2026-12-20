@@ -26,7 +26,7 @@ Press a global hotkey (default **⌥Space**) and the panel appears with the inpu
 - **New chat after a break** (Settings › General › New Chat) — reopening HipShot after it has been closed for a while starts a fresh chat; the old one stays in History. Choose Every time, 1, 5 (default), 10 or 30 minutes, 1, 2 or 6 hours, or Never. Terminal mode is not affected.
 - **Liquid-glass look** on macOS 26 (translucent panel with an adjustable tint), a solid fallback below that, Light/Dark/Auto appearance, four accent presets plus a custom color picker, and full support for Reduce Motion / Reduce Transparency.
 - **Notch panel style** (Settings › General › Panel) — the panel drops down from the top of the screen, out of the notch on MacBooks, as a black island with the header pills either side of the notch. It grows with the conversation, has a resize grip, stays put when you switch desktops, and shows a small status extension next to the notch while a reply streams or finishes in the background.
-- **Terminal mode** (off by default; turn it on in Settings › Terminal) — a real terminal in the panel, in both styles, for Claude Code, Codex, opencode or anything else you run in a shell. Terminals open as tabs in the folder the current tab is in; the tab shows the running program's title, or the folder name before one starts. An optional quick-start mode instead asks for a folder and offers buttons that type a command such as `claude` into the new shell. Sessions keep running while the panel is hidden, and end when you close them or quit HipShot. It runs with your own privileges, exactly like Terminal.app; HipShot stores nothing it prints. Built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
+- **Terminal mode** (on by default; turn it off in Settings › Terminal) — a real terminal in the panel, in both styles, for Claude Code, Codex, opencode or anything else you run in a shell. Terminals open as tabs in the folder the current tab is in; the tab shows the running program's title, or the folder name before one starts. An optional quick-start mode instead asks for a folder and offers buttons that type a command such as `claude` into the new shell. Sessions keep running while the panel is hidden, and end when you close them or quit HipShot. It runs with your own privileges, exactly like Terminal.app; HipShot stores nothing it prints. Built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm).
 
 ## Install
 
@@ -66,7 +66,7 @@ There is no Xcode project — it's plain SwiftPM (`Package.swift`) plus `scripts
 
 Open Settings from the menu bar icon or **⌘,** inside the panel. It has five tabs:
 
-- **General** — appearance, accent color, panel style (floating or notch), glass tint, and update checks.
+- **General** — appearance, accent color, panel style (floating or notch), whether chat and terminal remember their expanded size separately, glass tint, and update checks.
 - **Providers** — pick a preset or add a custom OpenAI-compatible endpoint, paste an API key, and fetch the model list. **Add Provider…** also offers a *Free tiers* section (Groq, Google Gemini, Mistral, Cerebras, NVIDIA NIM, Cohere, Hugging Face) that fills in the right base URL and links to where you get a key. **Web Search** sits below the provider list: turn web access on or off and choose the engine. Tavily and Brave need a key; DuckDuckGo doesn't. ChatGPT-subscription access has two separate presets:
     - *OpenAI (Codex app-server)*: preferred. You must install and update Codex yourself, run `codex login` in Terminal, and make sure HipShot can find the `codex` executable (an explicit path field is available). HipShot only starts the local app-server; it does not install Codex or own or copy its login.
     - *OpenAI subscription (unofficial)*: the direct OAuth flow. It opens your browser and needs port 1455 during sign-in. Because it calls a backend not documented for third-party apps, it may break and may carry account or terms risk.
@@ -99,13 +99,13 @@ Defaults are below; all of them except Esc, ⌘W, ⌘, and the text-entry keys c
 | ⌘N | new chat (new terminal tab in terminal mode) |
 | ⌘Y | history popover (↑/↓ select, ↩ open, ⌘⌫ delete) |
 | ⌘F | expand the panel to a large part of the screen, and back (a bigger window, not macOS full screen; the choice is remembered until you turn it off) |
-| ⌥⌘F | find in chat (⌘G / ⇧⌘G or ↑/↓ to step, Esc to close) |
+| ⇧⌘F | find in chat (⌘G / ⇧⌘G or ↑/↓ to step, Esc to close) |
 | ⌘E | large draft editor |
 | ⌘↩ | send |
 | ⌘P | pin the panel open |
 | ⇧⌘T | switch between chat and terminal (when enabled) |
 | ⌘T / ⌘W | new / close terminal tab (in terminal mode) |
-| ⇧⌘[ / ⇧⌘] (or ⌥⌘← / ⌥⌘→) | previous / next terminal tab, or in chat back / forward through your conversation history |
+| ⌘[ / ⌘] (or ⌥⌘← / ⌥⌘→) | previous / next terminal tab, or in chat back / forward through your conversation history |
 | ⌘, | Settings |
 | ↩ | newline |
 | ↑ / ↓ | recall prompts you've sent (empty composer only) |

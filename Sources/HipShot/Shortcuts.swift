@@ -24,15 +24,15 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .pin: return .init(.p, modifiers: cmd)
         case .editor: return .init(.e, modifiers: cmd)
         case .expand: return .init(.f, modifiers: cmd)
-        // ⌘F is the expand shortcut; Find moved to ⌥⌘F. A Find binding the user recorded themselves is kept.
-        case .find: return .init(.f, modifiers: [.command, .option])
+        // ⌘F is the expand shortcut; Find is ⇧⌘F. A Find binding the user recorded themselves is kept.
+        case .find: return .init(.f, modifiers: [.command, .shift])
         case .findNext: return .init(.g, modifiers: cmd)
         case .findPrevious: return .init(.g, modifiers: [.command, .shift])
         case .send: return .init(.return, modifiers: cmd)
         case .newTab: return .init(.t, modifiers: cmd)
         case .toggleTerminal: return .init(.t, modifiers: [.command, .shift])
-        case .previousTab: return .init(.leftBracket, modifiers: [.command, .shift])
-        case .nextTab: return .init(.rightBracket, modifiers: [.command, .shift])
+        case .previousTab: return .init(.leftBracket, modifiers: cmd)
+        case .nextTab: return .init(.rightBracket, modifiers: cmd)
         }
     }
 

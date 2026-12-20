@@ -200,7 +200,10 @@ final class PanelController: NSObject, NSWindowDelegate {
                 // the home folder, like opening Terminal on macOS.
                 if self.state.mode == .terminal { TerminalSessionStore.shared.ensureSession() }
                 self.panel.attachablePasteEnabled = self.state.mode == .chat
-                guard self.chatStore.messages.isEmpty else { return }
+                guard self.chatStore.messages.isEmpty else {
+                    self.reconcileLargeForMode()
+                    return
+                }
                 self.emptinessChanged(self.state.mode == .chat)
             }
             .store(in: &cancellables)
@@ -253,7 +256,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         panel.onShortcut = { [weak self] shortcut in
             guard let self else { return false }
-            let terminalOn = UserDefaults.standard.bool(forKey: "terminalEnabled")
+            let terminalOn = AppDefaults.terminalEnabled
             let terminals = TerminalSessionStore.shared
             switch shortcut {
             case .toggleLarge:
@@ -781,16 +784,23 @@ final class PanelController: NSObject, NSWindowDelegate {
 
         CATransaction.begin()
         islandAnimating = true
-        CATransaction.setCompletionBlock { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, generation == self.islandGeneration else { return }
-                self.islandOpening = nil
-                self.islandAnimating = false
-                completion()
-                // A size the chat asked for while the spring played.
-                self.applyFit()
-            }
+        // Runs once, from whichever fires first: Core Animation's completion, or
+        // the fallback below. CA only reports completion while it is actually
+        // drawing the window; if it is not (display asleep, window occluded, a
+        // starved render server), the panel must still finish closing instead of
+        // staying on screen with `islandAnimating` stuck on.
+        var completed = false
+        let complete: () -> Void = { [weak self] in
+            guard let self, !completed, generation == self.islandGeneration else { return }
+            completed = true
+            self.islandOpening = nil
+            self.islandAnimating = false
+            completion()
+            // A size the chat asked for while the spring played.
+            self.applyFit()
         }
+        CATransaction.setCompletionBlock { MainActor.assumeIsolated(complete) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration + 0.4) { MainActor.assumeIsolated(complete) }
         islandLayer.add(keyframes(islandPaths), forKey: "island")
         mask.add(keyframes(maskPaths), forKey: "island")
         hostLayer.add(fade, forKey: "islandFade")
@@ -1094,9 +1104,46 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// off. It only takes effect while the chat has messages (or the terminal
     /// is up): an empty chat is sized to its content and shows normal size,
     /// then grows when the first message arrives.
+    ///
+    /// With "separate sizes" on (Settings › General), the terminal keeps its own
+    /// choice; until it has made one it follows the shared one.
     private var expandedPreferred: Bool {
-        get { UserDefaults.standard.bool(forKey: "panelExpanded") }
-        set { UserDefaults.standard.set(newValue, forKey: "panelExpanded") }
+        get {
+            let defaults = UserDefaults.standard
+            if usesTerminalSize, let own = defaults.object(forKey: Self.terminalExpandedKey) as? Bool { return own }
+            return defaults.bool(forKey: Self.expandedKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: usesTerminalSize ? Self.terminalExpandedKey : Self.expandedKey)
+        }
+    }
+    static let expandedKey = "panelExpanded"
+    static let terminalExpandedKey = "panelExpandedTerminal"
+    static let separateSizesKey = "panelSizesSeparate"
+    private var usesTerminalSize: Bool {
+        state.mode == .terminal && UserDefaults.standard.bool(forKey: Self.separateSizesKey)
+    }
+
+    /// After a chat/terminal switch: grow or shrink to the size the new mode
+    /// remembers. A no-op when both modes share one choice (they already agree)
+    /// and for an empty chat (sized to its content: emptinessChanged owns that).
+    private func reconcileLargeForMode() {
+        guard panel.isVisible, !isHiding, !islandAnimating, !userResizing, !chatStore.messages.isEmpty else { return }
+        let wanted = expandedPreferred
+        if wanted && !isLarge {
+            preLargeFrame = panel.frame
+            isLarge = true
+            resizeHandle.isHidden = true
+            animateFrame(to: largeFrame(), opening: true) {}
+        } else if !wanted && isLarge {
+            animateFrame(to: normalFrame(), opening: false) { [weak self] in
+                guard let self else { return }
+                self.isLarge = false
+                self.preLargeFrame = nil
+                self.updateResizeHandle()
+                self.applyFit()
+            }
+        }
     }
 
     var canToggleLarge: Bool {
@@ -1479,4 +1526,5 @@ final class PanelController: NSObject, NSWindowDelegate {
 final class PanelContainerView: NSView {
     override var isFlipped: Bool { true }
 }
+
 

@@ -868,7 +868,7 @@ final class ChatStore: ObservableObject {
         sharedPrefixCount = 0
     }
 
-    /// ⌥⌘← / ⌥⌘→ (and ⇧⌘[ / ⇧⌘]): step through the saved conversations, newest
+    /// ⌥⌘← / ⌥⌘→ (and ⌘[ / ⌘]): step through the saved conversations, newest
     /// first. `+1` is the next OLDER one, `-1` a newer one; the ends do nothing. Ordered by
     /// `updatedAt`, not by `recent`'s array order: leaving a conversation
     /// re-inserts it at the front of `recent`, which would shuffle the order

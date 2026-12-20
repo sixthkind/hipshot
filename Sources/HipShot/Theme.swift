@@ -39,6 +39,18 @@ enum StreamingMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// Settings whose first-run value is decided in one place, so the Settings
+/// toggle, the chat view and the panel controller cannot disagree before the
+/// user has chosen. A saved choice always wins.
+enum AppDefaults {
+    static let terminalEnabledKey = "terminalEnabled"
+    static let terminalEnabledDefault = true
+
+    static var terminalEnabled: Bool {
+        UserDefaults.standard.object(forKey: terminalEnabledKey) as? Bool ?? terminalEnabledDefault
+    }
+}
+
 /// How long the panel must stay closed before the next open starts a new chat
 /// (Settings › General › New Chat). The raw value is seconds: 0 = every open,
 /// -1 = never, so the stored preference is a plain Int.

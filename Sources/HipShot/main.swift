@@ -3008,6 +3008,14 @@ if CommandLine.arguments.contains("--smoke-firstrun") {
     }
 }
 
+/// A smoke test that hangs must fail fast, not run for minutes.
+func smokeWatchdog(_ seconds: TimeInterval) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+        print("TIMEOUT: smoke test still running after \(Int(seconds)) s")
+        exit(2)
+    }
+}
+
 // Expand (⌘F): the panel grows with the notch's springs, in both styles, stays
 // on screen, goes back to exactly its old frame, and never saves the big size
 // as the user's. Needs a stored chat (an empty chat has nothing to expand).
@@ -3017,6 +3025,7 @@ if CommandLine.arguments.contains("--smoke-large") {
         let app = NSApplication.shared
         app.delegate = launchDelegate
         app.setActivationPolicy(.accessory)
+        smokeWatchdog(45)
         let defaults = UserDefaults.standard
         let keys = [AppDelegate.hasLaunchedKey, "panelPinned", PanelStyle.key, NewChatTimeout.key, "panelWidth", "panelExpandedHeight", "panelTopLeft", "panelExpanded"]
         let saved = keys.map { defaults.object(forKey: $0) }
@@ -3155,6 +3164,7 @@ if CommandLine.arguments.contains("--smoke-quick-close") {
         let app = NSApplication.shared
         app.delegate = launchDelegate
         app.setActivationPolicy(.accessory)
+        smokeWatchdog(45)
         let defaults = UserDefaults.standard
         let keys = [AppDelegate.hasLaunchedKey, "panelPinned", PanelStyle.key, NewChatTimeout.key, "panelExpanded"]
         let saved = keys.map { defaults.object(forKey: $0) }
@@ -3205,7 +3215,7 @@ if CommandLine.arguments.contains("--smoke-quick-close") {
                     }
                     RunLoop.main.add(timer, forMode: .common)
                 }
-                step(at + delay + 0.8) {
+                step(at + delay + 1.6) {
                     let jump = zip(alphas, alphas.dropFirst()).map { abs($0 - $1) }.max() ?? 0
                     let minimum: CFTimeInterval = style == .notch ? 0.1 : 0.08
                     check(visibleFor >= minimum, "\(style): closing \(Int(delay * 1000)) ms into the open plays the close animation (\(Int(visibleFor * 1000)) ms)")
@@ -3213,12 +3223,128 @@ if CommandLine.arguments.contains("--smoke-quick-close") {
                         check(jump < 0.5, "\(style): the fade is continuous (largest step \(String(format: "%.2f", jump)))")
                     }
                 }
-                t += 2.2
+                t += delay + 2.0
             }
             step(t) { next() }
         }
         run(.floating, at: 0.5) {
             run(.notch, at: 0.5) {
+                restore()
+                print(failures.isEmpty ? "PASS" : "FAIL: \(failures.joined(separator: "; "))")
+                exit(failures.isEmpty ? 0 : 1)
+            }
+        }
+        app.run()
+    }
+}
+
+// Separate sizes: chat and terminal each remember their own expanded choice, and
+// switching modes grows or shrinks the panel to match. With the setting off, one
+// choice covers both. Needs a stored chat (an empty chat has no expanded size).
+if CommandLine.arguments.contains("--smoke-separate-sizes") {
+    let launchDelegate = MainActor.assumeIsolated { AppDelegate() }
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.delegate = launchDelegate
+        app.setActivationPolicy(.accessory)
+        smokeWatchdog(45)
+        let defaults = UserDefaults.standard
+        let keys = [AppDelegate.hasLaunchedKey, "panelPinned", PanelStyle.key, NewChatTimeout.key, "terminalEnabled",
+                    PanelController.expandedKey, PanelController.terminalExpandedKey, PanelController.separateSizesKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defaults.set(true, forKey: AppDelegate.hasLaunchedKey)
+        defaults.set(NewChatTimeout.never.rawValue, forKey: NewChatTimeout.key)
+        defaults.set(true, forKey: "terminalEnabled")
+        launchDelegate.panelState.pinned = true
+        func restore() {
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        let controller = launchDelegate.smokePanelController
+        let state = launchDelegate.panelState
+        guard let recent = controller.chatStore.recent.first else {
+            print("skip: no stored chat"); restore(); exit(0)
+        }
+        var failures: [String] = []
+        func check(_ ok: Bool, _ law: String) {
+            print("\(ok ? "ok  " : "FAIL") \(law)")
+            if !ok { failures.append(law) }
+        }
+        func step(_ delay: TimeInterval, _ body: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(body) }
+        }
+        var panel: NSWindow? { app.windows.first { $0 is FloatingPanel } }
+        func open() { _ = launchDelegate.applicationShouldHandleReopen(app, hasVisibleWindows: false) }
+        func big(_ f: NSRect, _ than: NSRect) -> Bool { f.width > than.width + 50 && f.height > than.height + 50 }
+        func run(_ style: PanelStyle, at start: TimeInterval, then next: @escaping @MainActor () -> Void) {
+            var normal = NSRect.zero
+            var large = NSRect.zero
+            var terminalNormal = NSRect.zero
+            step(start) {
+                defaults.set(style.rawValue, forKey: PanelStyle.key)
+                defaults.set(true, forKey: PanelController.separateSizesKey)
+                defaults.set(false, forKey: PanelController.expandedKey)
+                defaults.removeObject(forKey: PanelController.terminalExpandedKey)
+                state.mode = .chat
+                launchDelegate.hidePanel()
+            }
+            step(start + 0.8) { open() }
+            step(start + 1.3) { controller.chatStore.loadConversation(recent.id) }
+            step(start + 2.6) {
+                guard let panel else { return }
+                normal = panel.frame
+                controller.toggleLarge() // chat: expanded
+            }
+            step(start + 4.0) {
+                guard let panel else { return }
+                large = panel.frame
+                check(controller.isLarge && big(large, normal), "\(style): chat expanded (\(Int(large.width))×\(Int(large.height)))")
+                state.mode = .terminal
+            }
+            step(start + 5.4) {
+                // The terminal has made no choice of its own yet: it follows the chat's.
+                check(controller.isLarge, "\(style): terminal with no choice of its own follows the shared one")
+                controller.toggleLarge() // terminal: normal
+            }
+            step(start + 6.8) {
+                guard let panel else { return }
+                terminalNormal = panel.frame
+                check(!controller.isLarge && !big(panel.frame, normal), "\(style): terminal shrunk on its own (\(Int(panel.frame.width))×\(Int(panel.frame.height)))")
+                state.mode = .chat
+            }
+            step(start + 8.2) {
+                guard let panel else { return }
+                check(controller.isLarge && big(panel.frame, terminalNormal), "\(style): back to chat: the panel grows to chat's expanded size")
+                state.mode = .terminal
+            }
+            step(start + 9.6) {
+                guard let panel else { return }
+                check(!controller.isLarge && !big(panel.frame, normal), "\(style): back to terminal: the panel shrinks to terminal's size")
+                // Setting off: one choice (chat's, expanded) covers both.
+                defaults.set(false, forKey: PanelController.separateSizesKey)
+                state.mode = .chat
+            }
+            step(start + 11.0) {
+                check(controller.isLarge, "\(style): setting off, chat: expanded")
+                state.mode = .terminal
+            }
+            step(start + 12.4) {
+                check(controller.isLarge, "\(style): setting off, terminal: expanded too (shared choice)")
+                controller.toggleLarge() // shared choice: off
+            }
+            step(start + 13.8) {
+                state.mode = .chat
+            }
+            step(start + 15.0) {
+                check(!controller.isLarge, "\(style): setting off: turning it off in terminal turned it off for chat")
+                launchDelegate.hidePanel()
+                next()
+            }
+        }
+        run(.floating, at: 0.5) {
+            run(.notch, at: 0.5) {
+                state.mode = .chat
                 restore()
                 print(failures.isEmpty ? "PASS" : "FAIL: \(failures.joined(separator: "; "))")
                 exit(failures.isEmpty ? 0 : 1)
@@ -3236,6 +3362,7 @@ if CommandLine.arguments.contains("--smoke-mode-toggle") {
         let app = NSApplication.shared
         app.delegate = launchDelegate
         app.setActivationPolicy(.accessory)
+        smokeWatchdog(90)
         let defaults = UserDefaults.standard
         let keys = [AppDelegate.hasLaunchedKey, "panelPinned", PanelStyle.key, NewChatTimeout.key, "terminalEnabled", "panelExpanded"]
         let saved = keys.map { defaults.object(forKey: $0) }
@@ -3261,36 +3388,33 @@ if CommandLine.arguments.contains("--smoke-mode-toggle") {
         }
         var panel: NSWindow? { app.windows.first { $0 is FloatingPanel } }
         func open() { _ = launchDelegate.applicationShouldHandleReopen(app, hasVisibleWindows: false) }
-        let delays: [TimeInterval] = [0.0, 0.03, 0.06, 0.1, 0.15, 0.2, 0.3, 0.5]
+        let delays: [TimeInterval] = [0.0, 0.03, 0.06, 0.1, 0.2, 0.5]
         func run(_ style: PanelStyle, expanded: Bool, at start: TimeInterval, then next: @escaping @MainActor () -> Void) {
             step(start) {
                 defaults.set(expanded, forKey: "panelExpanded")
                 defaults.set(style.rawValue, forKey: PanelStyle.key)
                 launchDelegate.hidePanel()
             }
-            step(start + 0.8) { open() }
-            step(start + 1.4) { controller.chatStore.newChat() }
+            step(start + 0.5) { open() }
+            step(start + 0.9) { controller.chatStore.newChat() }
             var reference: CGFloat = 0
-            step(start + 2.2) {
-                state.mode = .terminal
-            }
-            step(start + 3.6) {
+            step(start + 1.3) { state.mode = .terminal }
+            step(start + 2.1) {
                 reference = panel?.frame.height ?? 0
                 print("     \(style) expanded=\(expanded) terminal height when settled: \(Int(reference))")
-                state.mode = .chat
             }
-            var t = start + 4.6
+            // Each iteration starts from settled terminal mode and ends in it:
+            // chat (the shrink starts), terminal again `delay` later, then check.
+            var t = start + 2.3
             for delay in delays {
                 let at = t
                 step(at) { state.mode = .chat }
-                step(at + 1.2) { state.mode = .terminal }          // settle chat, then
-                step(at + 2.4) { state.mode = .chat }              // start the shrink...
-                step(at + 2.4 + delay) { state.mode = .terminal }  // ...and toggle back mid-way
-                step(at + 4.2) {
+                step(at + delay) { state.mode = .terminal }
+                step(at + delay + 0.8) {
                     let h = panel?.frame.height ?? 0
                     check(abs(h - reference) < 3, "\(style)\(expanded ? " (expanded)" : ""): terminal after a toggle \(Int(delay * 1000)) ms into the shrink is full size (\(Int(h)) vs \(Int(reference)))")
                 }
-                t += 4.6
+                t += delay + 0.9
             }
             step(t) { launchDelegate.hidePanel(); next() }
         }
@@ -3308,6 +3432,55 @@ if CommandLine.arguments.contains("--smoke-mode-toggle") {
         }
         app.run()
     }
+}
+
+// First-run defaults and the default key bindings: notch style, terminal mode on,
+// ⇧⌘F find, ⌘[ / ⌘] previous / next tab, ⌘F expand. The key checks go through the
+// real matcher with synthesized key events.
+if CommandLine.arguments.contains("--smoke-defaults") {
+    var failures = 0
+    func check(_ name: String, _ ok: Bool) {
+        print("\(ok ? "PASS" : "FAIL")  \(name)")
+        if !ok { failures += 1 }
+    }
+    check("default panel style is notch", PanelStyle.defaultStyle == .notch)
+    check("terminal mode is on by default", AppDefaults.terminalEnabledDefault)
+    func event(_ keyCode: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags) -> NSEvent? {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                         context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: keyCode)
+    }
+    let cmd = NSEvent.ModifierFlags.command
+    MainActor.assumeIsolated {
+        let cases: [(String, UInt16, String, NSEvent.ModifierFlags, AppShortcut)] = [
+            ("⌘F expands", 3, "f", cmd, .expand),
+            ("⇧⌘F finds", 3, "F", [.command, .shift], .find),
+            ("⌘[ previous tab", 33, "[", cmd, .previousTab),
+            ("⌘] next tab", 30, "]", cmd, .nextTab),
+        ]
+        for (name, code, chars, flags, shortcut) in cases {
+            guard let e = event(code, chars, flags) else { check(name, false); continue }
+            // Only meaningful while the binding is the default (not customised on this Mac).
+            if shortcut.current != shortcut.defaultShortcut { print("skip  \(name): customised on this Mac"); continue }
+            check(name, shortcut.matches(e))
+        }
+        if let e = event(33, "[", cmd), AppShortcut.previousTab.current == AppShortcut.previousTab.defaultShortcut {
+            check("panel routes ⌘[ to previous", FloatingPanel.shortcut(for: e) == .previous)
+        }
+        if let e = event(30, "]", cmd), AppShortcut.nextTab.current == AppShortcut.nextTab.defaultShortcut {
+            check("panel routes ⌘] to next", FloatingPanel.shortcut(for: e) == .next)
+        }
+        if let e = event(3, "f", cmd), AppShortcut.expand.current == AppShortcut.expand.defaultShortcut {
+            check("panel routes ⌘F to expand", FloatingPanel.shortcut(for: e) == .toggleLarge)
+        }
+        if let e = event(3, "F", [.command, .shift]) {
+            check("⇧⌘F is not taken by the panel (find handles it)", FloatingPanel.shortcut(for: e) == nil)
+        }
+        // No two defaults share a binding.
+        let all = AppShortcut.allCases.map(\.defaultShortcut)
+        check("no two default shortcuts collide", Set(all.map { "\($0)" }).count == all.count)
+    }
+    print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
+    exit(failures == 0 ? 0 : 1)
 }
 
 // New chat after inactivity: the preset table decides whether a panel that was

@@ -37,7 +37,7 @@ struct SettingsView: View {
     @State private var systemPromptDraft = ChatStore.systemPrompt
     @AppStorage("searchEngine") private var searchEngine = SearchEngineChoice.duckduckgo.rawValue
     @AppStorage("webSearchEnabled") private var webEnabled = true
-    @AppStorage("terminalEnabled") private var terminalEnabled = false
+    @AppStorage(AppDefaults.terminalEnabledKey) private var terminalEnabled = AppDefaults.terminalEnabledDefault
     @AppStorage("terminalQuickStartMode") private var terminalQuickStartMode = false
     @AppStorage("terminalNewTabInCurrentFolder") private var terminalNewTabInCurrentFolder = true
     @AppStorage("terminalShell") private var terminalShell = ""
@@ -47,9 +47,10 @@ struct SettingsView: View {
     @AppStorage("customAccentColor") private var customAccentHex = ""
     @AppStorage("bubbleStyle") private var bubbleStyleRaw = BubbleStyle.accentTint.rawValue
     @AppStorage("streamingMode") private var streamingModeRaw = StreamingMode.perCharacter.rawValue
+    @AppStorage(PanelController.separateSizesKey) private var separateSizes = false
     @AppStorage(NewChatTimeout.key) private var newChatAfter = NewChatTimeout.defaultValue
     @AppStorage("liquidGlass") private var liquidGlass = true
-    @AppStorage(PanelStyle.key) private var panelStyleRaw = PanelStyle.floating.rawValue
+    @AppStorage(PanelStyle.key) private var panelStyleRaw = PanelStyle.defaultStyle.rawValue
     @AppStorage("panelTint") private var panelTint = -1.0
     @AppStorage("appearance") private var appearanceRaw = AppearanceChoice.auto.rawValue
     @AppStorage(UpdateChecker.automaticChecksKey) private var automaticUpdateChecks = true
@@ -182,10 +183,11 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                Toggle("Separate sizes for chat and terminal", isOn: $separateSizes)
             } header: {
                 Text("Panel")
             } footer: {
-                Text("Notch: HipShot drops down from the top of the screen, from the notch on MacBooks, as a black panel. Takes effect the next time the panel opens. Default: Floating window.")
+                Text("Notch: HipShot drops down from the top of the screen, from the notch on MacBooks, as a black panel. Takes effect the next time the panel opens. Default: Notch. Separate sizes: chat and terminal each remember whether the panel is expanded (⌘F), and switching between them grows or shrinks the panel to match. Off, one choice covers both.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

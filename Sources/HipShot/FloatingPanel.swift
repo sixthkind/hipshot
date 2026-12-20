@@ -65,7 +65,7 @@ final class FloatingPanel: NSPanel {
     /// the pasteboard.
     var attachablePasteEnabled = true
 
-    /// ⌘T, ⇧⌘T and the previous/next pair (⇧⌘[ ⇧⌘] and ⌥⌘← ⌥⌘→), matched on
+    /// ⌘T, ⇧⌘T and the previous/next pair (⌘[ ⌘] and ⌥⌘← ⌥⌘→), matched on
     /// EXACT modifiers here rather than as SwiftUI shortcuts: SwiftUI fired
     /// ⇧⌘T's button for a plain ⌘T. Returns whether the shortcut was used.
     var onShortcut: ((PanelShortcut) -> Bool)?
