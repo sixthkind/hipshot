@@ -31,14 +31,20 @@ Press a global hotkey (default **⌥Space**) and the panel appears with the inpu
 
 Download the latest `HipShot-x.y.z.dmg` from [Releases](https://github.com/sixthkind/hipshot/releases), open it, and drag HipShot to Applications.
 
-The app is signed ad-hoc and **not notarized** (there is no paid Apple Developer account behind it), so macOS blocks the first launch with a "cannot be opened" or "could not verify" warning. This is a one-time step, and you only need one of these:
+The app is self-signed and **not notarized** (there is no paid Apple Developer account behind it), so macOS blocks the first launch with a "cannot be opened" or "could not verify" warning. This is a one-time step, and you only need one of these:
 
 - Open **System Settings › Privacy & Security**, scroll to the message about HipShot, and click **Open Anyway**. (Right-click › Open no longer bypasses the warning on current macOS.)
 - Or run `xattr -dr com.apple.quarantine /Applications/HipShot.app` in Terminal, then open the app as normal.
 
+When a program in HipShot's terminal first touches a protected folder (Desktop, Documents, Downloads), macOS asks once whether HipShot may access it. The answer is kept across updates.
+
 Each release publishes a `.sha256` file next to the DMG. To check your download, run `shasum -a 256 -c HipShot-x.y.z.dmg.sha256` in the folder it's in. If you would rather not bypass the warning at all, [build from source](#build-from-source): a build you make yourself opens without it.
 
 Requires **macOS 14 or later** on **Apple Silicon** (the releases are arm64-only; Intel Macs can build from source). The liquid-glass backdrop needs macOS 26; older systems get a solid panel.
+
+### Uninstall
+
+Quit HipShot, turn off **Launch at login** in Settings if you use it, then delete `/Applications/HipShot.app`. Your chats and API keys are in `~/Library/Application Support/HipShot` and your settings in `~/Library/Preferences/com.sixthkind.hipshot.plist`; delete those too to remove every trace. From a clone of this repo, `./scripts/uninstall.sh` does all of it (`./scripts/backup-and-uninstall.sh` keeps a copy you can bring back with `./scripts/restore.sh`).
 
 ## Build from source
 
@@ -47,13 +53,13 @@ Needs a Swift toolchain — Xcode, or just the Command Line Tools (`xcode-select
 ```sh
 git clone https://github.com/sixthkind/hipshot.git
 cd hipshot
-./build.sh              # release build → dist/HipShot.app
+./scripts/build.sh              # release build → dist/HipShot.app
 open dist/HipShot.app
 ```
 
-`./build.sh debug` builds the debug configuration. The script wraps the SwiftPM binary in an app bundle and ad-hoc signs it by default — fine for a build you made yourself, and you can point `HIPSHOT_SIGN_IDENTITY` at your own certificate instead. `./release-adhoc.sh` is the release path: it makes the ad-hoc signed `dist/HipShot-x.y.z.dmg` and its `.sha256` that go on GitHub Releases (see [docs/RELEASING.md](docs/RELEASING.md)). `./release.sh` is the alternative for someone with a paid Developer ID: it signs, notarizes and staples both the app and the disk image, using their certificate and notarytool profile.
+`./scripts/build.sh debug` builds the debug configuration. The script wraps the SwiftPM binary in an app bundle and signs it with a certificate named `HipShot Self-Signed` if your keychain has one, otherwise ad-hoc (fine for a quick try, but macOS then asks for folder access again after every rebuild). `HIPSHOT_SIGN_IDENTITY` picks any other certificate. `./scripts/release-adhoc.sh` is the release path: it makes the `dist/HipShot-x.y.z.dmg` and its `.sha256` that go on GitHub Releases (see [RELEASES.md](RELEASES.md), which also covers creating the certificate). `./scripts/release.sh` is the alternative for someone with a paid Developer ID: it signs, notarizes and staples both the app and the disk image, using their certificate and notarytool profile.
 
-There is no Xcode project — it's plain SwiftPM (`Package.swift`) plus `build.sh`.
+There is no Xcode project — it's plain SwiftPM (`Package.swift`) plus `scripts/build.sh`.
 
 ## Setup
 
@@ -104,7 +110,7 @@ Defaults are below; all of them except Esc, ⌘W, ⌘, and the text-entry keys c
 
 ## Development
 
-`./build.sh debug` produces `.build/debug/HipShot`, which doubles as a headless test harness — there is no XCTest suite, the `--smoke-*` flags are the test suite:
+`./scripts/build.sh debug` produces `.build/debug/HipShot`, which doubles as a headless test harness — there is no XCTest suite, the `--smoke-*` flags are the test suite:
 
 ```sh
 HIPSHOT_API_KEY=… .build/debug/HipShot --smoke              # live streaming round-trip
@@ -120,7 +126,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Status
 
-Version 0.2.0 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
+Version 0.2.1 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
 
 The direct ChatGPT-subscription path is unofficial and potentially risky; it is retained for existing users but may break or conflict with account/usage terms. The preferred alternative delegates to the user's own Codex installation through the experimental `codex app-server` protocol. That path requires the user to install, authenticate, and maintain Codex, and may need compatibility updates as the protocol evolves.
 

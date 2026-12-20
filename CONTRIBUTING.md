@@ -4,7 +4,7 @@ HipShot is built for personal use and shared as-is, so there is no roadmap and n
 
 ## Layout
 
-Plain SwiftPM, no Xcode project. `Package.swift` builds a single executable target; `build.sh` wraps the binary in an app bundle (`LSUIElement`, ad-hoc signed) and `release-adhoc.sh` makes the ad-hoc signed release DMG, and `release.sh` is the Developer-ID + notarization path for anyone with a paid account.
+Plain SwiftPM, no Xcode project. `Package.swift` builds a single executable target; `scripts/build.sh` wraps the binary in an app bundle (`LSUIElement`, signed with the `HipShot Self-Signed` certificate when the keychain has it, otherwise ad-hoc) and `scripts/release-adhoc.sh` makes the release DMG, and `scripts/release.sh` is the Developer-ID + notarization path for anyone with a paid account.
 
 ```
 Sources/HipShot/           AppKit shell, SwiftUI views, Theme
@@ -12,6 +12,7 @@ Sources/HipShot/Chat/      providers, streaming clients, stores, web tools
 Sources/HipShot/Terminal/  terminal mode: sessions, tab bar (SwiftTerm)
 Resources/               Info.plist, app icon (AppIcon.icns, from icon.png), menu bar glyph source (hipshot.symbol.svg)
 Tools/                   fake app-server fixtures used by the smoke harnesses
+scripts/                 build, install/uninstall, backup/restore, version bump, release
 ```
 
 To change the app icon, replace `Resources/icon.png` (1024×1024) and run `Resources/make-icns.sh`; it rebuilds `AppIcon.icns` with `sips` and `iconutil`.
@@ -24,7 +25,7 @@ In-panel shortcuts (`AppShortcut` in `Shortcuts.swift`) are stored in our own de
 
 ## Test harnesses
 
-`./build.sh debug` produces `.build/debug/HipShot`, which doubles as a headless test harness — there is no XCTest suite; the flags below are the test suite. (Go through the script rather than a bare `swift build`: it pins the build backend and, on Command Line Tools whose default SDK needs Xcode's SwiftUI macro plugin, the SDK.)
+`./scripts/build.sh debug` produces `.build/debug/HipShot`, which doubles as a headless test harness — there is no XCTest suite; the flags below are the test suite. (Go through the script rather than a bare `swift build`: it pins the build backend and, on Command Line Tools whose default SDK needs Xcode's SwiftUI macro plugin, the SDK.)
 
 ```sh
 HIPSHOT_API_KEY=… .build/debug/HipShot --smoke              # live streaming round-trip
@@ -71,6 +72,6 @@ Responsiveness is a hard requirement, and several obvious-looking changes break 
 
 ## Releasing
 
-Releases are ad-hoc signed, not notarized: `./release-adhoc.sh` builds, packages `dist/HipShot-<version>.dmg` and writes its `.sha256`. The steps, including the tag naming the in-app update checker depends on, are in [docs/RELEASING.md](docs/RELEASING.md).
+To try a build in place, run `./scripts/build.sh && ./scripts/install.sh` (not a Finder drag; RELEASES.md explains why). To test a fresh install, `./scripts/backup-and-uninstall.sh` and later `./scripts/restore.sh` (`./scripts/uninstall.sh` wipes without a backup). Releases are self-signed, not notarized: `./scripts/bump-version.sh <version>` sets the version (plist and README, comments intact), then `./scripts/release-adhoc.sh` builds, packages `dist/HipShot-<version>.dmg` and writes its `.sha256`. The steps, including the one-time signing certificate (without it, folder permissions reset on every build) and the tag naming the in-app update checker depends on, are in [RELEASES.md](RELEASES.md).
 
-`./release.sh` is the notarized path. It signs with a Developer ID, notarizes and staples the app and the disk image, then verifies them as Gatekeeper would. It needs a paid Apple Developer account and a stored notarytool profile; the identity and profile defaults at the top of the script belong to the original author, so override them with `HIPSHOT_SIGN_IDENTITY` and `HIPSHOT_NOTARY_PROFILE`.
+`./scripts/release.sh` is the notarized path. It signs with a Developer ID, notarizes and staples the app and the disk image, then verifies them as Gatekeeper would. It needs a paid Apple Developer account and a stored notarytool profile; the identity and profile defaults at the top of the script belong to the original author, so override them with `HIPSHOT_SIGN_IDENTITY` and `HIPSHOT_NOTARY_PROFILE`.

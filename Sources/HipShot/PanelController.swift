@@ -372,7 +372,9 @@ final class PanelController: NSObject, NSWindowDelegate {
             // Visible but the app is unfocused (pinned mode — deactivation hides
             // everything else): the hotkey pulls focus back first; a second
             // press then dismisses.
+            OverlaySpace.shared?.prepareToShow()
             panel.makeKeyAndOrderFront(nil)
+            verifyOnScreen()
             state.focusBump += 1
         }
     }
@@ -417,7 +419,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         position()
         panel.alphaValue = 0
+        OverlaySpace.shared?.prepareToShow()
         panel.makeKeyAndOrderFront(nil)
+        verifyOnScreen()
         if !reduceMotion, let layer = panel.contentView?.layer {
             layer.add(
                 Self.transformAnimation(
@@ -435,6 +439,17 @@ final class PanelController: NSObject, NSWindowDelegate {
             panel.animator().alphaValue = 1
         }
         state.focusBump += 1
+    }
+
+    /// After a show: if the panel is not actually on screen (its private Space
+    /// was hidden by a sleep/wake), heal the Space. See OverlaySpace.
+    /// `completion` is for the smoke harness.
+    func verifyOnScreen(completion: ((Bool) -> Void)? = nil) {
+        guard let overlay = OverlaySpace.shared else { completion?(true); return }
+        overlay.verifyShown(panel, stillWanted: { [weak self] in
+            guard let self else { return false }
+            return self.panel.isVisible && !self.isHiding
+        }, completion: completion)
     }
 
     func hide() {
@@ -592,7 +607,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
 
         panel.alphaValue = 1
+        OverlaySpace.shared?.prepareToShow()
         panel.makeKeyAndOrderFront(nil)
+        verifyOnScreen()
         if reduceMotion {
             panel.alphaValue = 0
             NSAnimationContext.runAnimationGroup { context in

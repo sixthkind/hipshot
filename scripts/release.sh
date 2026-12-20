@@ -11,7 +11,7 @@
 #
 # App-specific passwords come from appleid.apple.com → Sign-In and Security.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."   # repo root: every path below is relative to it
 
 IDENTITY="${HIPSHOT_SIGN_IDENTITY:-Developer ID Application: Le Chen (322TD85UJS)}"
 PROFILE="${HIPSHOT_NOTARY_PROFILE:-developer}"
@@ -24,7 +24,7 @@ echo "==> Building and signing $VERSION"
 # Neutral scratch path: Bundle.module accessors embed the products dir into the
 # binary, and the default .build/ would put this checkout's /Users/<name> path in
 # every shipped DMG. /tmp survives across runs (incremental builds) until reboot.
-HIPSHOT_SIGN_IDENTITY="$IDENTITY" HIPSHOT_SCRATCH="${HIPSHOT_SCRATCH:-/tmp/hipshot-scratch}" ./build.sh release
+HIPSHOT_SIGN_IDENTITY="$IDENTITY" HIPSHOT_SCRATCH="${HIPSHOT_SCRATCH:-/tmp/hipshot-scratch}" ./scripts/build.sh release
 
 WORK=$(mktemp -d)          # scratch: the upload zip, never packaged
 STAGE=$(mktemp -d)         # exactly what lands in the disk image

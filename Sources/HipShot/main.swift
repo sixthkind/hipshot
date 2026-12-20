@@ -3,10 +3,29 @@ import SwiftUI
 import HipShotBundleShim
 import KeyboardShortcuts
 import SwiftMath
+import ServiceManagement
 
 // First, before any dependency can touch its resources: inside the .app, the SPM
 // dependencies' Bundle.module would otherwise trap (see HipShotBundleShim.m).
 HipShotInstallResourceBundleRedirect()
+
+// For uninstall.sh: "Launch at login" lives in macOS (Background Task Management),
+// not in HipShot's files, and only the app itself can withdraw it cleanly.
+if CommandLine.arguments.contains("--unregister-login-item") {
+    let service = SMAppService.mainApp
+    if service.status == .enabled || service.status == .requiresApproval {
+        do {
+            try service.unregister()
+            print("login item: unregistered")
+        } catch {
+            print("login item: could not unregister (\(error.localizedDescription))")
+            exit(1)
+        }
+    } else {
+        print("login item: not registered")
+    }
+    exit(0)
+}
 
 // Headless streaming checks (no UI):
 //   HIPSHOT_API_KEY=… .build/debug/HipShot --smoke          plain streaming
@@ -2984,6 +3003,109 @@ if CommandLine.arguments.contains("--smoke-firstrun") {
             restore()
             print(failures.isEmpty ? "PASS" : "FAIL: \(failures.joined(separator: "; "))")
             exit(failures.isEmpty ? 0 : 1)
+        }
+        app.run()
+    }
+}
+
+// The panel lives in a private window-server Space (OverlaySpace). A night with the
+// lid closed left that Space hidden, so the panel opened "visible" but drew nothing
+// and HipShot looked dead until relaunched. This hides the Space the same way and
+// checks that showing the panel heals it.
+if CommandLine.arguments.contains("--smoke-overlay-hidden") {
+    let launchDelegate = MainActor.assumeIsolated { AppDelegate() }
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.delegate = launchDelegate
+        app.setActivationPolicy(.accessory)
+
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: AppDelegate.hasLaunchedKey)
+        defaults.set(true, forKey: AppDelegate.hasLaunchedKey) // no first-run greeting
+        // Pinned: a smoke process is not the frontmost app, and the focus-loss
+        // auto-hide would close the panel at random — this test is about the Space.
+        let savedPin = defaults.object(forKey: "panelPinned")
+        launchDelegate.panelState.pinned = true
+        func restore() {
+            if let saved { defaults.set(saved, forKey: AppDelegate.hasLaunchedKey) }
+            else { defaults.removeObject(forKey: AppDelegate.hasLaunchedKey) }
+            if let savedPin { defaults.set(savedPin, forKey: "panelPinned") }
+            else { defaults.removeObject(forKey: "panelPinned") }
+        }
+
+        var failures: [String] = []
+        @MainActor func check(_ passed: Bool, _ law: String) {
+            print("\(passed ? "ok  " : "FAIL") \(law)  [\(describe())]")
+            if !passed { failures.append(law) }
+        }
+        func step(_ delay: TimeInterval, _ body: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(body) }
+        }
+        func finish() {
+            restore()
+            print(failures.isEmpty ? "PASS" : "FAIL: \(failures.joined(separator: "; "))")
+            exit(failures.isEmpty ? 0 : 1)
+        }
+        var panel: NSWindow? { app.windows.first { $0 is FloatingPanel } }
+        func drawn() -> Bool { panel?.occlusionState.contains(.visible) ?? false }
+        @MainActor func describe() -> String {
+            guard let panel else { return "no panel" }
+            return "visible=\(panel.isVisible) drawn=\(drawn()) alpha=\(panel.alphaValue) spaces=\(OverlaySpace.spaces(of: panel, mask: 0xF).sorted())"
+        }
+
+        guard let overlay = OverlaySpace.shared else {
+            print("skip: OverlaySpace unavailable on this macOS (nothing to heal)")
+            finish()
+            return
+        }
+        func open() { _ = launchDelegate.applicationShouldHandleReopen(app, hasVisibleWindows: false) }
+        step(0.5) { open() }
+        step(1.5) {
+            check(drawn(), "baseline: the panel draws normally")
+            launchDelegate.hidePanel()
+        }
+        // Control, self-heal off: proves a hidden Space really is the broken state.
+        step(2.0) {
+            check(overlay.hideForTesting(), "the Space can be hidden (CGSHideSpaces resolved)")
+            overlay.selfHealEnabled = false
+            open()
+        }
+        step(3.0) {
+            check(panel?.isVisible == true && !drawn(),
+                  "control: with the Space hidden, a shown panel draws nothing")
+            launchDelegate.hidePanel()
+        }
+        // The fix: same broken state, self-heal on.
+        let spaceBefore = overlay.space
+        step(3.5) {
+            overlay.selfHealEnabled = true
+            open()
+        }
+        step(5.0) {
+            check(panel?.isVisible == true && drawn(),
+                  "with the Space hidden, a shown panel is on screen (the fix)")
+            print("     late heals needed: \(overlay.healCount), space \(spaceBefore) → \(overlay.space) (\(spaceBefore == overlay.space ? "refresh was enough" : "recovered into a new Space"))")
+            launchDelegate.hidePanel()
+        }
+        // The wake path: refresh alone re-shows a hidden Space, before any show.
+        step(5.5) {
+            _ = overlay.hideForTesting()
+            overlay.refresh(reason: "smoke")
+            overlay.selfHealEnabled = false
+            open()
+        }
+        step(6.5) {
+            check(panel?.isVisible == true && drawn(),
+                  "refresh (the wake handler) re-shows a hidden Space")
+            // Last resort: the windows move to a new Space and the old one goes.
+            let old = overlay.space
+            check(overlay.recover() && overlay.space != old, "recover makes a new Space")
+            if let panel { check(OverlaySpace.spaces(of: panel, mask: 0xF) == [overlay.space], "the panel is in the new Space only") }
+            panel?.orderFrontRegardless()
+        }
+        step(7.2) {
+            check(panel?.isVisible == true && drawn(), "after recover the panel still draws")
+            finish()
         }
         app.run()
     }

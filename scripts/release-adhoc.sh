@@ -1,28 +1,41 @@
 #!/bin/bash
-# Produces dist/HipShot-<version>.dmg (+ a .sha256) from an AD-HOC signed build —
-# the artifact to attach to a GitHub Release when there is no Apple Developer
-# account. It is NOT notarized, so macOS blocks the first launch on someone else's
+# Produces dist/HipShot-<version>.dmg (+ a .sha256) from a build signed with the
+# self-signed "HipShot Self-Signed" certificate (ad-hoc if this Mac lacks it) — the
+# artifact to attach to a GitHub Release when there is no Apple Developer account.
+# The certificate keeps the app's code identity the same from release to release,
+# so folder permissions users granted survive updates. It is NOT notarized, so macOS blocks the first launch on someone else's
 # Mac until they click "Open Anyway" (README › Install explains it). For the
 # notarized path, see release.sh.
 #
 # Apple Silicon only: build.sh produces whatever architecture this Mac is.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."   # repo root: every path below is relative to it
 
 APP="dist/HipShot.app"
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
 DMG="dist/HipShot-$VERSION.dmg"
 
-echo "==> Building $VERSION (ad-hoc signed)"
+echo "==> Building $VERSION"
 # Neutral scratch path, as in release.sh: Bundle.module accessors embed the products
 # dir into the binary, and the default .build/ would put this checkout's
 # /Users/<name> path in every shipped DMG.
-HIPSHOT_SIGN_IDENTITY="-" HIPSHOT_SCRATCH="${HIPSHOT_SCRATCH:-/tmp/hipshot-scratch}" ./build.sh release
+# No HIPSHOT_SIGN_IDENTITY here: build.sh picks the self-signed certificate.
+HIPSHOT_SCRATCH="${HIPSHOT_SCRATCH:-/tmp/hipshot-scratch}" ./scripts/build.sh release
 
 echo "==> Checking the app"
 codesign --verify --deep --strict "$APP"
 ARCHS=$(lipo -archs "$APP/Contents/MacOS/HipShot")
 echo "    architectures: $ARCHS"
+REQUIREMENT=$(codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => //p')
+echo "    designated requirement: $REQUIREMENT"
+if [[ "$REQUIREMENT" == cdhash* ]]; then
+    SIGNED_AS="ad-hoc signed"
+    echo "warning: this build is AD-HOC signed. Its identity is its hash, so every user" >&2
+    echo "         who updates to it is asked again for folder access. Create the" >&2
+    echo "         \"HipShot Self-Signed\" certificate (RELEASES.md) and rebuild." >&2
+else
+    SIGNED_AS="self-signed"
+fi
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
@@ -43,7 +56,7 @@ hdiutil verify -quiet "$DMG"
 ( cd dist && shasum -a 256 "HipShot-$VERSION.dmg" > "HipShot-$VERSION.dmg.sha256" )
 
 echo
-echo "Built: $DMG ($ARCHS, ad-hoc signed, not notarized)"
+echo "Built: $DMG ($ARCHS, $SIGNED_AS, not notarized)"
 cat "$DMG.sha256"
 echo
 echo "Publish it (the tag must be v$VERSION — the in-app update checker compares against it):"

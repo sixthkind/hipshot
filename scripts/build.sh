@@ -2,15 +2,29 @@
 # Builds HipShot.app into dist/. SwiftPM produces the binary; this script wraps it
 # in an app bundle (LSUIElement menu bar app) and signs it.
 #
-# Signing identity comes from HIPSHOT_SIGN_IDENTITY; the default "-" is ad-hoc, which
-# is right for local iteration. release.sh sets it to the Developer ID and that branch
-# additionally enables the hardened runtime + a secure timestamp, both of which
-# notarization refuses to proceed without.
+# Signing identity comes from HIPSHOT_SIGN_IDENTITY (see SIGN_ID below for the
+# default). release.sh sets it to the Developer ID and that branch additionally
+# enables the hardened runtime + a secure timestamp, both of which notarization
+# refuses to proceed without.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."   # repo root: every path below is relative to it
 
 CONFIG="${1:-release}"
-SIGN_ID="${HIPSHOT_SIGN_IDENTITY:--}"
+# Default identity: the self-signed "HipShot Self-Signed" certificate when this Mac
+# has it (RELEASES.md › One-time setup), else ad-hoc. It matters for more than
+# Gatekeeper: macOS keys folder permissions (Desktop, Documents, …) to the code's
+# designated requirement. Ad-hoc makes that requirement the binary's hash, so every
+# rebuild is a "new app" and the terminal re-asks for access; a certificate-based
+# requirement stays the same across builds and updates.
+SELF_SIGNED_NAME="HipShot Self-Signed"
+if [ -n "${HIPSHOT_SIGN_IDENTITY+x}" ]; then
+    SIGN_ID="$HIPSHOT_SIGN_IDENTITY"
+elif security find-identity -p codesigning 2>/dev/null | grep -q "\"$SELF_SIGNED_NAME\""; then
+    SIGN_ID="$SELF_SIGNED_NAME"
+else
+    SIGN_ID="-"
+    echo "warning: no \"$SELF_SIGNED_NAME\" certificate in the keychain — signing ad-hoc, so folder permissions reset with every build (see RELEASES.md)" >&2
+fi
 # SwiftPM's generated Bundle.module accessors embed the build-products directory's
 # ABSOLUTE PATH as a string literal in the binary (a dev-time fallback lookup), so a
 # build made here ships "/Users/<name>/..." inside the executable. release.sh points
@@ -64,6 +78,13 @@ fi
 if [ "$SIGN_ID" = "-" ]; then
     codesign --force --sign - "$APP"
     echo "Built $APP (ad-hoc signed)"
+elif [[ "$SIGN_ID" != "Developer ID Application"* ]]; then
+    # A self-signed (or other non-Apple) certificate: no hardened runtime, no
+    # --timestamp — Apple's timestamp service only countersigns Apple-issued certs,
+    # and nothing checks a runtime flag on an app that is not notarized.
+    codesign --force --sign "$SIGN_ID" "$APP"
+    codesign --verify --strict "$APP"
+    echo "Built $APP (signed: $SIGN_ID, not notarized)"
 else
     # The nested *.bundle payloads are resource-only (localizations, math fonts, a
     # privacy manifest) — no Mach-O inside, so the app's own signature seals them and

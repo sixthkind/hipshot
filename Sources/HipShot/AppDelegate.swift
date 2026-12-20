@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Hooks for `--smoke-firstrun`, which drives the real launch path.
     var isPanelOnScreen: Bool { panelController.isPanelOnScreen }
     func hidePanel() { panelController.hide() }
+    /// Smoke harness: pinning turns off the focus-loss auto-hide.
+    var panelState: PanelState { panelController.state }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppShortcut.removeLegacyGlobalRegistrations()

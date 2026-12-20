@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.0</string>
+	<string>0.2.1</string>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>6</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
@@ -30,6 +30,18 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<!-- Programs started in the terminal (shells, agents like opencode) count as
+	     HipShot for folder privacy, so macOS asks on HipShot's behalf. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Programs you run in HipShot's terminal want to use files in your Desktop folder.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Programs you run in HipShot's terminal want to use files in your Documents folder.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Programs you run in HipShot's terminal want to use files in your Downloads folder.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Programs you run in HipShot's terminal want to use files on a removable drive.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Programs you run in HipShot's terminal want to use files on a network drive.</string>
 	<!-- Providers are URLs the USER types (self-hosted vLLM/llama.cpp boxes, LAN
 	     servers, proxies), so cleartext HTTP has to be allowed for hosts unknown at
 	     build time. NSAllowsLocalNetworking alone covers only .local, unqualified
