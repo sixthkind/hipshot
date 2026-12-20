@@ -39,6 +39,58 @@ enum StreamingMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// How long the panel must stay closed before the next open starts a new chat
+/// (Settings › General › New Chat). The raw value is seconds: 0 = every open,
+/// -1 = never, so the stored preference is a plain Int.
+enum NewChatTimeout: Int, CaseIterable, Identifiable {
+    case everyTime = 0
+    case oneMinute = 60
+    case fiveMinutes = 300
+    case tenMinutes = 600
+    case thirtyMinutes = 1800
+    case oneHour = 3600
+    case twoHours = 7200
+    case sixHours = 21600
+    case never = -1
+
+    static let key = "newChatAfter"
+    static let defaultValue = NewChatTimeout.fiveMinutes.rawValue
+
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .everyTime: "Every time"
+        case .oneMinute: "1 minute"
+        case .fiveMinutes: "5 minutes"
+        case .tenMinutes: "10 minutes"
+        case .thirtyMinutes: "30 minutes"
+        case .oneHour: "1 hour"
+        case .twoHours: "2 hours"
+        case .sixHours: "6 hours"
+        case .never: "Never"
+        }
+    }
+
+    /// Whether a panel closed for this many seconds should open on a new chat.
+    func isExpired(closedFor seconds: TimeInterval) -> Bool {
+        switch self {
+        case .never: false
+        case .everyTime: true
+        default: seconds >= Double(rawValue)
+        }
+    }
+
+    /// The saved choice; a missing or unknown value means the 5-minute default.
+    static var current: NewChatTimeout {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: key) != nil,
+              let value = NewChatTimeout(rawValue: defaults.integer(forKey: key)) else {
+            return NewChatTimeout(rawValue: defaultValue) ?? .fiveMinutes
+        }
+        return value
+    }
+}
+
 /// App-wide appearance override (Settings › General › Chat Style). Applied via
 /// NSApp.appearance so every window flips together — panel, Settings, popovers;
 /// .preferredColorScheme alone would not reach the NSPanel chrome. `auto` (nil)

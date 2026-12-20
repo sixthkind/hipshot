@@ -169,6 +169,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         self.shortcutStore = shortcutStore
         self.chatStore = ChatStore(providerStore: providerStore, shortcutStore: shortcutStore)
         super.init()
+        // After a relaunch the idle clock runs from the restored chat's last save.
+        lastClosedAt = chatStore.recent.first?.updatedAt ?? Date()
         // The launch resume already bumped the tick; only later restores count.
         lastRestoreTick = chatStore.restoreTick
 
@@ -396,7 +398,23 @@ final class PanelController: NSObject, NSWindowDelegate {
     // re-runs full SwiftUI layout and backdrop compositing (this was a visible
     // hitch with long transcripts). Both collapse to opacity-only under Reduce
     // Motion.
+    /// When the panel was last closed (or, after a launch, when the resumed chat
+    /// was last saved). The "new chat after…" clock runs from here and only here.
+    var lastClosedAt = Date()
+
+    /// Opening after the configured time closed starts a fresh chat; the old one
+    /// stays in History (`newChat()` saves it). Chat mode only, and never while a
+    /// reply is still coming in. Returns whether it reset (for the smoke test).
+    @discardableResult
+    func resetChatIfIdle(now: Date = Date()) -> Bool {
+        guard state.mode == .chat, !chatStore.isStreaming, !chatStore.messages.isEmpty else { return false }
+        guard NewChatTimeout.current.isExpired(closedFor: now.timeIntervalSince(lastClosedAt)) else { return false }
+        chatStore.newChat()
+        return true
+    }
+
     func show() {
+        resetChatIfIdle()
         isHiding = false
         // The panel is back: the extension has nothing left to say. Opening
         // grows from its shape rather than from the bare notch.
@@ -455,6 +473,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     func hide() {
         guard panel.isVisible, !isHiding else { return }
         isHiding = true
+        lastClosedAt = Date()
         if let anchor = notchAnchor {
             hideIntoNotch(anchor)
             return

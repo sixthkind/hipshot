@@ -47,6 +47,7 @@ struct SettingsView: View {
     @AppStorage("customAccentColor") private var customAccentHex = ""
     @AppStorage("bubbleStyle") private var bubbleStyleRaw = BubbleStyle.accentTint.rawValue
     @AppStorage("streamingMode") private var streamingModeRaw = StreamingMode.perCharacter.rawValue
+    @AppStorage(NewChatTimeout.key) private var newChatAfter = NewChatTimeout.defaultValue
     @AppStorage("liquidGlass") private var liquidGlass = true
     @AppStorage(PanelStyle.key) private var panelStyleRaw = PanelStyle.floating.rawValue
     @AppStorage("panelTint") private var panelTint = -1.0
@@ -185,6 +186,19 @@ struct SettingsView: View {
                 Text("Panel")
             } footer: {
                 Text("Notch: HipShot drops down from the top of the screen, from the notch on MacBooks, as a black panel. Takes effect the next time the panel opens. Default: Floating window.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("Start a new chat after", selection: $newChatAfter) {
+                    ForEach(NewChatTimeout.allCases) { option in
+                        Text(option.label).tag(option.rawValue)
+                    }
+                }
+            } header: {
+                Text("New Chat")
+            } footer: {
+                Text("When HipShot has been closed this long, opening it starts a new chat. Your previous chat stays in History. Every time starts a new chat whenever the panel opens; Never always resumes the last one. Default: 5 minutes. Terminal mode is not affected.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

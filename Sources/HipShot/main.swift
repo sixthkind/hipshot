@@ -3008,6 +3008,27 @@ if CommandLine.arguments.contains("--smoke-firstrun") {
     }
 }
 
+// New chat after inactivity: the preset table decides whether a panel that was
+// closed for N seconds opens on a new chat. Pure logic, no app launch.
+if CommandLine.arguments.contains("--smoke-idle-newchat") {
+    var failures = 0
+    func check(_ name: String, _ ok: Bool) {
+        print("\(ok ? "PASS" : "FAIL")  \(name)")
+        if !ok { failures += 1 }
+    }
+    check("every time resets at 0 s", NewChatTimeout.everyTime.isExpired(closedFor: 0))
+    check("never never resets", !NewChatTimeout.never.isExpired(closedFor: 10_000_000))
+    for option in NewChatTimeout.allCases where option.rawValue > 0 {
+        let limit = Double(option.rawValue)
+        check("\(option.label): no reset just under", !option.isExpired(closedFor: limit - 1))
+        check("\(option.label): resets at the limit", option.isExpired(closedFor: limit))
+    }
+    check("9 presets", NewChatTimeout.allCases.count == 9)
+    check("default is 5 minutes", NewChatTimeout.defaultValue == 300)
+    print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
+    exit(failures == 0 ? 0 : 1)
+}
+
 // The panel lives in a private window-server Space (OverlaySpace). A night with the
 // lid closed left that Space hidden, so the panel opened "visible" but drew nothing
 // and HipShot looked dead until relaunched. This hides the Space the same way and
