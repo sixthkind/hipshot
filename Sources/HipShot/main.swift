@@ -3049,7 +3049,6 @@ if CommandLine.arguments.contains("--smoke-large") {
         }
         var before = NSRect.zero
         var samples: [CGFloat] = []
-        var t = 0.0
         func round(_ style: PanelStyle, startAt: TimeInterval, then next: @escaping @MainActor () -> Void) {
             step(startAt) {
                 // A style change closes an open panel; let that settle first.
@@ -3137,12 +3136,174 @@ if CommandLine.arguments.contains("--smoke-large") {
                 next()
             }
         }
-        step(0.4) { _ = t }
         round(.floating, startAt: 0.5) {
             round(.notch, startAt: 0.2) {
                 restore()
                 print(failures.isEmpty ? "PASS" : "FAIL: \(failures.joined(separator: "; "))")
                 exit(failures.isEmpty ? 0 : 1)
+            }
+        }
+        app.run()
+    }
+}
+
+// Closing while the open animation is still playing must play the close from
+// where the open had got to, not make the window vanish.
+if CommandLine.arguments.contains("--smoke-quick-close") {
+    let launchDelegate = MainActor.assumeIsolated { AppDelegate() }
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.delegate = launchDelegate
+        app.setActivationPolicy(.accessory)
+        let defaults = UserDefaults.standard
+        let keys = [AppDelegate.hasLaunchedKey, "panelPinned", PanelStyle.key, NewChatTimeout.key, "panelExpanded"]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defaults.set(true, forKey: AppDelegate.hasLaunchedKey)
+        defaults.set(NewChatTimeout.never.rawValue, forKey: NewChatTimeout.key)
+        defaults.set(false, forKey: "panelExpanded")
+        launchDelegate.panelState.pinned = true
+        func restore() {
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        var failures: [String] = []
+        func check(_ ok: Bool, _ law: String) {
+            print("\(ok ? "ok  " : "FAIL") \(law)")
+            if !ok { failures.append(law) }
+        }
+        func step(_ delay: TimeInterval, _ body: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(body) }
+        }
+        var panel: NSWindow? { app.windows.first { $0 is FloatingPanel } }
+        func open() { _ = launchDelegate.applicationShouldHandleReopen(app, hasVisibleWindows: false) }
+        let delays: [TimeInterval] = [0.03, 0.08, 0.15, 0.9]
+        func run(_ style: PanelStyle, at start: TimeInterval, then next: @escaping @MainActor () -> Void) {
+            step(start) {
+                defaults.set(style.rawValue, forKey: PanelStyle.key)
+                launchDelegate.hidePanel()
+            }
+            var t = start + 1.0
+            for delay in delays {
+                let at = t
+                var closedAt: CFTimeInterval = 0
+                var visibleFor: CFTimeInterval = 0
+                var alphas: [CGFloat] = []
+                step(at) { open() }
+                step(at + delay) {
+                    closedAt = CACurrentMediaTime()
+                    alphas = [panel?.alphaValue ?? -1]
+                    launchDelegate.hidePanel()
+                    let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 240, repeats: true) { timer in
+                        MainActor.assumeIsolated {
+                            if panel?.isVisible == true { alphas.append(panel?.alphaValue ?? -1) }
+                            if panel?.isVisible != true {
+                                visibleFor = CACurrentMediaTime() - closedAt
+                                timer.invalidate()
+                            }
+                        }
+                    }
+                    RunLoop.main.add(timer, forMode: .common)
+                }
+                step(at + delay + 0.8) {
+                    let jump = zip(alphas, alphas.dropFirst()).map { abs($0 - $1) }.max() ?? 0
+                    let minimum: CFTimeInterval = style == .notch ? 0.1 : 0.08
+                    check(visibleFor >= minimum, "\(style): closing \(Int(delay * 1000)) ms into the open plays the close animation (\(Int(visibleFor * 1000)) ms)")
+                    if style == .floating {
+                        check(jump < 0.5, "\(style): the fade is continuous (largest step \(String(format: "%.2f", jump)))")
+                    }
+                }
+                t += 2.2
+            }
+            step(t) { next() }
+        }
+        run(.floating, at: 0.5) {
+            run(.notch, at: 0.5) {
+                restore()
+                print(failures.isEmpty ? "PASS" : "FAIL: \(failures.joined(separator: "; "))")
+                exit(failures.isEmpty ? 0 : 1)
+            }
+        }
+        app.run()
+    }
+}
+
+// Chat <-> terminal toggled quickly on an empty chat: terminal mode must end at
+// the full terminal size, however the toggles are timed against the resize.
+if CommandLine.arguments.contains("--smoke-mode-toggle") {
+    let launchDelegate = MainActor.assumeIsolated { AppDelegate() }
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.delegate = launchDelegate
+        app.setActivationPolicy(.accessory)
+        let defaults = UserDefaults.standard
+        let keys = [AppDelegate.hasLaunchedKey, "panelPinned", PanelStyle.key, NewChatTimeout.key, "terminalEnabled", "panelExpanded"]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defaults.set(true, forKey: AppDelegate.hasLaunchedKey)
+        defaults.set(NewChatTimeout.never.rawValue, forKey: NewChatTimeout.key)
+        defaults.set(true, forKey: "terminalEnabled")
+        defaults.set(false, forKey: "panelExpanded")
+        launchDelegate.panelState.pinned = true
+        func restore() {
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        let controller = launchDelegate.smokePanelController
+        let state = launchDelegate.panelState
+        var failures: [String] = []
+        func check(_ ok: Bool, _ law: String) {
+            print("\(ok ? "ok  " : "FAIL") \(law)")
+            if !ok { failures.append(law) }
+        }
+        func step(_ delay: TimeInterval, _ body: @escaping @MainActor () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(body) }
+        }
+        var panel: NSWindow? { app.windows.first { $0 is FloatingPanel } }
+        func open() { _ = launchDelegate.applicationShouldHandleReopen(app, hasVisibleWindows: false) }
+        let delays: [TimeInterval] = [0.0, 0.03, 0.06, 0.1, 0.15, 0.2, 0.3, 0.5]
+        func run(_ style: PanelStyle, expanded: Bool, at start: TimeInterval, then next: @escaping @MainActor () -> Void) {
+            step(start) {
+                defaults.set(expanded, forKey: "panelExpanded")
+                defaults.set(style.rawValue, forKey: PanelStyle.key)
+                launchDelegate.hidePanel()
+            }
+            step(start + 0.8) { open() }
+            step(start + 1.4) { controller.chatStore.newChat() }
+            var reference: CGFloat = 0
+            step(start + 2.2) {
+                state.mode = .terminal
+            }
+            step(start + 3.6) {
+                reference = panel?.frame.height ?? 0
+                print("     \(style) expanded=\(expanded) terminal height when settled: \(Int(reference))")
+                state.mode = .chat
+            }
+            var t = start + 4.6
+            for delay in delays {
+                let at = t
+                step(at) { state.mode = .chat }
+                step(at + 1.2) { state.mode = .terminal }          // settle chat, then
+                step(at + 2.4) { state.mode = .chat }              // start the shrink...
+                step(at + 2.4 + delay) { state.mode = .terminal }  // ...and toggle back mid-way
+                step(at + 4.2) {
+                    let h = panel?.frame.height ?? 0
+                    check(abs(h - reference) < 3, "\(style)\(expanded ? " (expanded)" : ""): terminal after a toggle \(Int(delay * 1000)) ms into the shrink is full size (\(Int(h)) vs \(Int(reference)))")
+                }
+                t += 4.6
+            }
+            step(t) { launchDelegate.hidePanel(); next() }
+        }
+        run(.floating, expanded: false, at: 0.5) {
+            run(.notch, expanded: false, at: 0.5) {
+                run(.floating, expanded: true, at: 0.5) {
+                    run(.notch, expanded: true, at: 0.5) {
+                        state.mode = .chat
+                        restore()
+                        print(failures.isEmpty ? "PASS" : "FAIL: \(failures.joined(separator: "; "))")
+                        exit(failures.isEmpty ? 0 : 1)
+                    }
+                }
             }
         }
         app.run()

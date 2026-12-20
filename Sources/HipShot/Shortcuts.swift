@@ -88,6 +88,9 @@ enum AppShortcut: String, CaseIterable, Identifiable {
     /// "⌘N", or "" when the user cleared it. For tooltips.
     var display: String { current.map(String.init(describing:)) ?? "" }
 
+    /// "⌘N" for the built-in default, as plain text (for the reset button's tooltip).
+    var defaultDisplay: String { String(describing: defaultShortcut) }
+
     /// The tooltip suffix: " (⌘N)", or nothing.
     var hint: String { display.isEmpty ? "" : " (\(display))" }
 
@@ -189,7 +192,7 @@ struct ShortcutRecorder: View {
                 Image(systemName: "arrow.counterclockwise")
             }
             .buttonStyle(.borderless)
-            .help("Restore default (\(item.defaultShortcut))")
+            .help("Restore default (" + item.defaultDisplay + ")")
             .disabled(item.current == item.defaultShortcut)
         }
         .onReceive(NotificationCenter.default.publisher(for: AppShortcut.didChange)) { _ in tick &+= 1 }

@@ -202,8 +202,10 @@ enum IslandMotion {
     }
 
     /// Frames from `from` to `to` at 120 per second, ending exactly at `to`,
-    /// plus the motion's duration. `opening` picks the springs.
-    static func frames(from: CGSize, to: CGSize, opening: Bool) -> (frames: [Frame], duration: Double) {
+    /// plus the motion's duration. `opening` picks the springs. A close that
+    /// starts part-way through an open passes that point's corner progress as
+    /// `startShape`, so the corners continue from where they were.
+    static func frames(from: CGSize, to: CGSize, opening: Bool, startShape: CGFloat = 1) -> (frames: [Frame], duration: Double) {
         let widthSpring = opening ? openWidth : closeWidth
         let heightSpring = opening ? openHeight : closeHeight
         func side(_ a: CGFloat, _ b: CGFloat, _ spring: Spring, _ t: Double) -> CGFloat {
@@ -219,7 +221,7 @@ enum IslandMotion {
             let size = CGSize(width: side(from.width, to.width, widthSpring, t),
                               height: side(from.height, to.height, heightSpring, t))
             let shape = CGFloat(min(1, max(0, heightSpring.progress(t))))
-            samples.append((t, Frame(size: size, shape: opening ? shape : 1 - shape)))
+            samples.append((t, Frame(size: size, shape: opening ? shape : startShape * (1 - shape))))
             if abs(size.width - to.width) > 0.5 || abs(size.height - to.height) > 0.5 { settled = t + step }
             t += step
         }

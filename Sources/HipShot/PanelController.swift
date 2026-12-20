@@ -40,6 +40,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// True while the island's open/close spring plays: a resize now would
     /// fight the keyframes, so it waits for the end.
     private var islandAnimating = false
+    /// Bumped by every island animation; an older animation's completion (which
+    /// fires when a newer one replaces it) must not run.
+    private var islandGeneration = 0
+    /// The opening spring in flight, so a close can start from its current frame.
+    private var islandOpening: (frames: [IslandMotion.Frame], begin: CFTimeInterval)?
     /// The small extension left of the notch that says a reply is still being
     /// made while the notch panel is closed.
     private let activity = NotchActivityIndicator()
@@ -487,8 +492,12 @@ final class PanelController: NSObject, NSWindowDelegate {
             return
         }
         if !reduceMotion, let layer = panel.contentView?.layer {
+            // Closed while the open animation is still playing: continue from
+            // where it has got to rather than jumping to the resting state.
+            let from = layer.presentation()?.transform ?? CATransform3DIdentity
+            layer.removeAnimation(forKey: "present")
             let shrink = Self.transformAnimation(
-                from: CATransform3DIdentity,
+                from: from,
                 to: Self.scaledTransform(for: layer, scale: 0.98, rise: 0, flipped: true),
                 duration: 0.11,
                 timing: CAMediaTimingFunction(name: .easeIn)
@@ -695,11 +704,29 @@ final class PanelController: NSObject, NSWindowDelegate {
         let island = hostingView.frame
         let openBody = CGSize(width: island.width - NotchOutline.shoulder * 2, height: island.height)
         let notchBody = anchor.rect.size
+        // Closing while the open spring is still playing: start from the frame
+        // it has reached (size, corners, chat opacity) instead of jumping to open.
+        var closeFrom = openBody
+        var closeShape: CGFloat = 1
+        var chatOpacity: Float = 1
+        if !opening, islandAnimating, let run = islandOpening, !run.frames.isEmpty {
+            let index = min(run.frames.count - 1, max(0, Int((CACurrentMediaTime() - run.begin) * 120)))
+            closeFrom = run.frames[index].size
+            closeShape = run.frames[index].shape
+            chatOpacity = hostLayer.presentation()?.opacity ?? 1
+        }
         let motion = IslandMotion.frames(
-            from: opening ? notchBody : openBody,
+            from: opening ? notchBody : closeFrom,
             to: opening ? openBody : notchBody,
-            opening: opening
+            opening: opening,
+            startShape: closeShape
         )
+        islandGeneration += 1
+        let generation = islandGeneration
+        islandLayer.removeAllAnimations()
+        hostLayer.removeAnimation(forKey: "islandFade")
+        hostLayer.mask?.removeAllAnimations()
+        islandOpening = opening ? (motion.frames, CACurrentMediaTime()) : nil
         // The closed end keeps the activity extension to the notch's left.
         let extensionWidth = extended ? NotchActivityIndicator.extensionWidth : 0
         func extra(_ frame: IslandMotion.Frame) -> CGFloat { extensionWidth * (1 - min(1, max(0, frame.shape))) }
@@ -744,7 +771,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             fade.duration = 0.2
             fade.fillMode = .backwards
         } else {
-            fade.fromValue = 1
+            fade.fromValue = chatOpacity
             fade.toValue = 0
             fade.duration = 0.12
             fade.fillMode = .forwards
@@ -756,10 +783,12 @@ final class PanelController: NSObject, NSWindowDelegate {
         islandAnimating = true
         CATransaction.setCompletionBlock { [weak self] in
             MainActor.assumeIsolated {
-                self?.islandAnimating = false
+                guard let self, generation == self.islandGeneration else { return }
+                self.islandOpening = nil
+                self.islandAnimating = false
                 completion()
                 // A size the chat asked for while the spring played.
-                self?.applyFit()
+                self.applyFit()
             }
         }
         islandLayer.add(keyframes(islandPaths), forKey: "island")
@@ -930,11 +959,12 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         // `empty` is the new state: the message list may not show it yet.
         updateResizeHandle(hasMessages: !empty)
-        if !empty, expandedPreferred, !isLarge, panel.isVisible, !isHiding, !islandAnimating {
-            // The first message of a chat, with the expanded size chosen: grow
-            // straight to it from the compact size.
+        if !empty, expandedPreferred, panel.isVisible, !isHiding, !islandAnimating {
+            // The first message of a chat (or terminal mode), with the expanded
+            // size chosen: grow straight to it from the compact size, or turn
+            // around if the panel is still shrinking from a new chat.
             lastRestoreTick = chatStore.restoreTick
-            preLargeFrame = notchAnchor == nil ? expandedNormalFrame() : nil
+            if !isLarge { preLargeFrame = notchAnchor == nil ? expandedNormalFrame() : nil }
             isLarge = true
             resizeHandle.isHidden = true
             animateFrame(to: largeFrame(), opening: true) {}
@@ -1030,22 +1060,19 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard !sizeLocked else { return }
         // Notch style: the empty camera strip sits on top of the chat's height.
         let contentHeight = contentHeight + notchExtraHeight
-        let currentContent = panel.contentRect(forFrameRect: panel.frame)
+        // Compare with where the window is HEADED when a resize is in flight, not
+        // where it is this instant: a request to return to the size it has not
+        // yet left (a quick chat/terminal toggle) must still cancel the shrink.
+        let currentContent = panel.contentRect(forFrameRect: heightTarget ?? panel.frame)
         guard abs(currentContent.height - contentHeight) > 1 else { return }
         var newContent = currentContent
         newContent.origin.y = currentContent.maxY - contentHeight
         newContent.size.height = contentHeight
         let newFrame = panel.frameRect(forContentRect: newContent)
         if animated {
-            programmaticResizes += 1
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = duration
-                context.timingFunction = timing
-                panel.animator().setFrame(newFrame, display: true)
-            }, completionHandler: { [weak self] in
-                MainActor.assumeIsolated { self?.programmaticResizes -= 1 }
-            })
+            animateHeight(to: newFrame, duration: duration, timing: timing)
         } else {
+            cancelHeightAnimation(snap: false)
             panel.setFrame(newFrame, display: panel.isVisible)
         }
     }
@@ -1088,7 +1115,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     func toggleLarge() {
         guard canToggleLarge else { return }
         expandedPreferred.toggle()
-        if isLarge {
+        if !expandedPreferred {
+            guard isLarge else { return }
             let target = normalFrame()
             animateFrame(to: target, opening: false) { [weak self] in
                 guard let self else { return }
@@ -1097,8 +1125,9 @@ final class PanelController: NSObject, NSWindowDelegate {
                 self.updateResizeHandle()
                 self.applyFit()
             }
-        } else if expandedPreferred, !isCompact {
-            preLargeFrame = panel.frame
+        } else if !isCompact {
+            // Also when toggled back on mid-shrink: it turns around from where it is.
+            if !isLarge { preLargeFrame = panel.frame }
             isLarge = true
             resizeHandle.isHidden = true
             animateFrame(to: largeFrame(), opening: true) {}
@@ -1171,7 +1200,11 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// bounce growing, none shrinking). The window frame is stepped from a
     /// timer rather than animated by AppKit, because the spring overshoots.
     private func animateFrame(to target: NSRect, opening: Bool, completion: @escaping () -> Void) {
-        finishLargeAnimationNow()
+        // A new target takes over from wherever the window is now: never snap
+        // the old animation to its end first (that is a visible jump), and
+        // never run its completion (its state change is superseded).
+        cancelLargeAnimation()
+        cancelHeightAnimation(snap: false)
         let start = panel.frame
         guard !reduceMotion, panel.isVisible else {
             panel.setFrame(target, display: true)
@@ -1198,7 +1231,6 @@ final class PanelController: NSObject, NSWindowDelegate {
         largeAnimationEnd = { [weak self] in
             guard let self else { return }
             self.panel.setFrame(target, display: true)
-            self.programmaticResizes -= 1
             completion()
         }
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
@@ -1221,18 +1253,85 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard let timer = largeTimer else { return }
         timer.invalidate()
         largeTimer = nil
+        programmaticResizes -= 1
         let end = largeAnimationEnd
         largeAnimationEnd = nil
         end?()
+    }
+
+    /// Stops a running spring where it is; its completion does not run.
+    private func cancelLargeAnimation() {
+        guard let timer = largeTimer else { return }
+        timer.invalidate()
+        largeTimer = nil
+        largeAnimationEnd = nil
+        programmaticResizes -= 1
+    }
+
+    // MARK: Content-height animation
+
+    private var heightTimer: Timer?
+    private var heightTarget: NSRect?
+
+    /// Stops the content-height animation; `snap` jumps to its end first.
+    private func cancelHeightAnimation(snap: Bool) {
+        guard let timer = heightTimer else { return }
+        timer.invalidate()
+        heightTimer = nil
+        programmaticResizes -= 1
+        if snap, let target = heightTarget { panel.setFrame(target, display: panel.isVisible) }
+        heightTarget = nil
+    }
+
+    /// Eases the window to `target`. Stepped from a timer (not AppKit's frame
+    /// animator) so a newer target retargets from the current frame at once:
+    /// AppKit's animator ignored a second resize that arrived mid-animation,
+    /// leaving the window at the first one's size.
+    private func animateHeight(to target: NSRect, duration: CFTimeInterval, timing: CAMediaTimingFunction) {
+        cancelHeightAnimation(snap: false)
+        let start = panel.frame
+        let begin = CACurrentMediaTime()
+        var c1 = [Float](repeating: 0, count: 2), c2 = [Float](repeating: 0, count: 2)
+        timing.getControlPoint(at: 1, values: &c1)
+        timing.getControlPoint(at: 2, values: &c2)
+        func ease(_ t: Double) -> CGFloat {
+            // Solve the bezier's x(s) = t by bisection, return y(s).
+            func bez(_ s: Double, _ a: Double, _ b: Double) -> Double {
+                let u = 1 - s
+                return 3 * u * u * s * a + 3 * u * s * s * b + s * s * s
+            }
+            var lo = 0.0, hi = 1.0
+            for _ in 0..<24 {
+                let mid = (lo + hi) / 2
+                if bez(mid, Double(c1[0]), Double(c2[0])) < t { lo = mid } else { hi = mid }
+            }
+            return CGFloat(bez((lo + hi) / 2, Double(c1[1]), Double(c2[1])))
+        }
+        programmaticResizes += 1
+        heightTarget = target
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let t = (CACurrentMediaTime() - begin) / duration
+                if t >= 1 { self.cancelHeightAnimation(snap: true); return }
+                let p = ease(t)
+                self.panel.setFrame(NSRect(
+                    x: start.minX + (target.minX - start.minX) * p,
+                    y: start.minY + (target.minY - start.minY) * p,
+                    width: start.width + (target.width - start.width) * p,
+                    height: start.height + (target.height - start.height) * p
+                ), display: true)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        heightTimer = timer
     }
 
     /// Notch style, new chat while expanded: spring back to the compact island,
     /// the way it looks when opened on a new chat. The first message then grows
     /// it out again (emptinessChanged). The expanded choice is kept.
     private func shrinkNotchToCompact() {
-        guard let anchor = notchAnchor else { return }
-        finishLargeAnimationNow()
-        guard isLarge else { return }
+        guard let anchor = notchAnchor, isLarge else { return }
         resizeHandle.isHidden = true
         let target = notchWindowFrame(
             body: CGSize(width: panelWidth, height: compactContentHeight),
@@ -1249,6 +1348,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// Back to normal size with no animation: for a close or an emptied chat.
     private func snapOutOfLarge() {
         finishLargeAnimationNow()
+        cancelHeightAnimation(snap: true)
         guard isLarge else { return }
         isLarge = false
         let frame = preLargeFrame
@@ -1379,3 +1479,4 @@ final class PanelController: NSObject, NSWindowDelegate {
 final class PanelContainerView: NSView {
     override var isFlipped: Bool { true }
 }
+
