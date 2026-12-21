@@ -27,7 +27,7 @@ There's status indicator in your notch, so you can monitor your little bots, and
 
 
 ## Panel
-Press a global hotkey (default **⌥Space**) and the panel appears with the input already focused. Pin it to keep a conversation on screen as a reference while you work.
+You can also choose to have a floating panel instead of working in your macbook's giant forehead. I don't know why you'd want to, but it's there if you do.
 
 <p align="center"><img src="Resources/screenshot3.png" width="720" alt="HipShot panel over a desktop"></p>
 
@@ -147,7 +147,7 @@ MIT — see [LICENSE](LICENSE).
 
 Version 0.2.2 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
 
-The direct ChatGPT-subscription path is unofficial and potentially risky; it is retained for existing users but may break or conflict with account/usage terms. The preferred alternative delegates to the user's own Codex installation through the experimental `codex app-server` protocol. That path requires the user to install, authenticate, and maintain Codex, and may need compatibility updates as the protocol evolves.
+The direct ChatGPT-subscription path is unofficial and potentially risky, so it is disabled in the app (`ProviderStore.directChatGPTEnabled`); its code is kept dormant. Instead, HipShot delegates to the user's own Codex installation through the experimental `codex app-server` protocol. That path requires the user to install, authenticate, and maintain Codex, and may need compatibility updates as the protocol evolves.
 
 ---
 

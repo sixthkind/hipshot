@@ -509,7 +509,7 @@ struct SettingsView: View {
         .contentShape(Rectangle())
         .onTapGesture { toggleEditor(provider.id) }
         .contextMenu {
-            if !provider.isPreset {
+            if !provider.isPreset || provider.kind == .codexAppServer {
                 Button("Remove Provider…", role: .destructive) {
                     providerPendingDeletion = provider.id
                 }
@@ -538,6 +538,17 @@ struct SettingsView: View {
                     let id = store.addCustom()
                     keyDraft = ""
                     editingID = id
+                }
+                Section("Subscriptions") {
+                    Button("Codex (installed app)") {
+                        let id = store.addCodexAppServer()
+                        keyDraft = ""
+                        editingID = id
+                        if store.codexAppServerStatus == .unknown {
+                            Task { await store.refreshCodexAppServer(includeModels: true) }
+                        }
+                    }
+                    .disabled(store.hasCodexAppServer)
                 }
                 Section("Free tiers") {
                     ForEach(FreeProviderTemplate.all) { template in
@@ -673,7 +684,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             capabilityRows(provider)
-            if !provider.isPreset {
+            if !provider.isPreset || provider.kind == .codexAppServer {
                 Button("Remove Provider…", role: .destructive) {
                     providerPendingDeletion = provider.id
                 }

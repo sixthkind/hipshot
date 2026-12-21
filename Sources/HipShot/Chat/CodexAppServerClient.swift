@@ -1053,9 +1053,9 @@ private final class Session: @unchecked Sendable {
             "--disable", "browser_use",
             "--disable", "computer_use",
             "--disable", "image_generation",
+            "--disable", "view_image",
             "-c", "web_search=\"\(webSearch ? "live" : "disabled")\"",
             "-c", "mcp_servers={}",
-            "-c", "tools_view_image=false",
             "app-server", "--listen", "stdio://",
         ]
         process.standardInput = input

@@ -286,8 +286,14 @@ final class ProviderStore: ObservableObject {
                 || selectedModels[provider.id] != nil
             return !configured && provider.id != selectedID
         }
-        // Provider lists saved before the ChatGPT preset existed: add it once.
-        if !migrated.contains(where: { $0.kind == .chatGPT }) {
+        // The direct ChatGPT-subscription route is dormant (see
+        // `directChatGPTEnabled`): lists saved by older builds still carry its
+        // preset, so drop it — its tokens live in SecretStore, untouched, and
+        // re-enabling the flag restores the preset below.
+        if !Self.directChatGPTEnabled {
+            migrated.removeAll { $0.kind == .chatGPT || ($0.isPreset && Self.chatGPTProviderNames.contains($0.name)) }
+        } else if !migrated.contains(where: { $0.kind == .chatGPT }) {
+            // Provider lists saved before the ChatGPT preset existed: add it once.
             if let index = migrated.firstIndex(where: { $0.isPreset && Self.chatGPTProviderNames.contains($0.name) }) {
                 // A round-trip through an older build strips the `kind` field; heal
                 // that entry in place instead of inserting a second, undeletable one.
@@ -300,30 +306,33 @@ final class ProviderStore: ObservableObject {
                 migrated.insert(Self.chatGPTPreset(), at: min(1, migrated.count))
             }
         }
-        // Add the supported local bridge separately from the existing direct
-        // subscription route. It owns no token: the user's Codex installation
-        // and `codex login` state remain the source of truth.
-        if !migrated.contains(where: { $0.kind == .codexAppServer }) {
-            if let index = migrated.firstIndex(where: {
-                $0.isPreset && $0.name == Self.codexAppServerProviderName
-            }) {
-                // Same round-trip hazard as the ChatGPT preset above: an older
-                // build doesn't know this `kind`, decodes it as .openAICompatible
-                // and re-persists it that way. Heal that entry in place — inserting
-                // a second one would leave an undeletable (isPreset), unusable
-                // preset with an empty base URL sitting in the list forever.
-                migrated[index].kind = .codexAppServer
-                migrated[index].baseURL = ""
-            } else {
-                migrated.insert(Self.codexAppServerPreset(), at: min(1, migrated.count))
-            }
+        // The Codex app-server provider is opt-in now (Settings > Add Provider),
+        // so it is no longer inserted here. An existing entry only needs healing:
+        // an older build doesn't know this `kind`, decodes it as .openAICompatible
+        // and re-persists it that way.
+        if !migrated.contains(where: { $0.kind == .codexAppServer }),
+           let index = migrated.firstIndex(where: { $0.isPreset && $0.name == Self.codexAppServerProviderName }) {
+            migrated[index].kind = .codexAppServer
+            migrated[index].baseURL = ""
         }
+        if migrated.isEmpty { migrated = Self.presets() }
+        if let id = selectedID, !migrated.contains(where: { $0.id == id }) { selectedID = nil }
         // Keep the direct route's risk label current without replacing its id —
-        // and with it the selection, model list and secrets.
+        // and with it the selection, model list and secrets. Also heal the
+        // default/selected model: old builds persisted a catalog entry the
+        // backend now rejects, which would 400 every send on that provider.
         for index in migrated.indices
-        where migrated[index].isPreset && migrated[index].kind == .chatGPT
-            && migrated[index].name != Self.chatGPTProviderName {
-            migrated[index].name = Self.chatGPTProviderName
+        where migrated[index].isPreset && migrated[index].kind == .chatGPT {
+            if migrated[index].name != Self.chatGPTProviderName {
+                migrated[index].name = Self.chatGPTProviderName
+            }
+            if !ChatGPTAuth.modelCatalog.contains(migrated[index].defaultModel) {
+                migrated[index].defaultModel = ChatGPTAuth.defaultModel
+            }
+            if let chosen = selectedModels[migrated[index].id],
+               ChatGPTAuth.retiredModels.contains(chosen) {
+                selectedModels[migrated[index].id] = nil
+            }
         }
 
         self.providers = migrated
@@ -403,10 +412,13 @@ final class ProviderStore: ObservableObject {
         )
     }
 
+    /// Master switch for the unofficial direct ChatGPT-subscription route
+    /// (`ChatGPTAuth`). Off: no preset, no Settings row, no switcher entry. The
+    /// auth/transport code stays compiled so it can be re-enabled later.
+    static let directChatGPTEnabled = false
+
     static func presets() -> [Provider] {
-        [
-            chatGPTPreset(),
-            codexAppServerPreset(),
+        (directChatGPTEnabled ? [chatGPTPreset()] : []) + [
             Provider(id: UUID(), name: "OpenAI", baseURL: "https://api.openai.com/v1", isPreset: true, defaultModel: "gpt-4o"),
             Provider(id: UUID(), name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", isPreset: true, defaultModel: "openrouter/auto"),
             Provider(id: UUID(), name: "Ollama (local)", baseURL: "http://localhost:11434/v1", isPreset: true, defaultModel: ""),
@@ -801,6 +813,18 @@ final class ProviderStore: ObservableObject {
         return provider.id
     }
 
+    /// Adds the Codex app-server provider (Settings > Add Provider). There is only
+    /// ever one — it has no per-row config — so a second request returns it.
+    @discardableResult
+    func addCodexAppServer() -> UUID {
+        if let existing = providers.first(where: { $0.kind == .codexAppServer }) { return existing.id }
+        let provider = Self.codexAppServerPreset()
+        providers.append(provider)
+        return provider.id
+    }
+
+    var hasCodexAppServer: Bool { providers.contains { $0.kind == .codexAppServer } }
+
     /// Adds a row preconfigured from a free-tier template — a normal custom
     /// provider (deletable, images-optimistic) that remembers its origin so
     /// Settings can badge it "Free" and link where the key comes from. Same
@@ -827,12 +851,12 @@ final class ProviderStore: ObservableObject {
         return name
     }
 
-    /// Deletes a custom provider (presets stay). Drops its key and cached model
+    /// Deletes a custom provider or the Codex app-server one (other presets stay). Drops its key and cached model
     /// state too — the id is gone, so those entries could never be reached again.
     func remove(_ id: UUID) {
         guard providers.count > 1,
               let index = providers.firstIndex(where: { $0.id == id }),
-              !providers[index].isPreset else { return }
+              !providers[index].isPreset || providers[index].kind == .codexAppServer else { return }
         SecretStore.delete(account: id.uuidString)
         knownModels[id] = nil
         selectedModels[id] = nil

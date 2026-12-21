@@ -27,30 +27,31 @@ enum ChatGPTAuth {
     static let originator = "hipshot"
     static let userAgent = "HipShot/1.0 (macOS)"
 
-    static let defaultModel = "gpt-5.5"
+    static let defaultModel = "gpt-6-luna"
     /// The Codex backend serves a fixed catalog — no /models endpoint. Mirrors
-    /// opencode's allowlist (gpt-5.6 and the -pro variants are rejected by the
-    /// backend for subscription auth).
+    /// the live Codex catalog for ChatGPT subscription auth (verified 2026-12-21).
     static let modelCatalog = [
-        "gpt-5.5",
-        "gpt-5.4",
-        "gpt-5.4-mini",
-        "gpt-5.3-codex-spark",
+        "gpt-6-luna",
+        "gpt-5.6-luna",
+    ]
+
+    /// Catalog entries retired by the backend. Existing stores may still name
+    /// one of these as their default or selected model; migration swaps those
+    /// back to `defaultModel` so the fixed-catalog provider stays usable.
+    static let retiredModels: Set<String> = [
+        "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex-spark",
     ]
 
     /// The direct subscription backend has no model-capabilities endpoint, so this
     /// is a hand-maintained table — one entry per model, not a rule derived from
     /// catalog membership. An effort the backend rejects turns EVERY turn on that
     /// model into a 400 (`reasoning.effort` goes on the wire verbatim), so a value
-    /// only belongs here once it has been seen to work. `medium` is what the client
-    /// hardcoded before the Effort column existed, which is why it is the default
-    /// everywhere except the codex-spark model. "xhigh" is confirmed working
-    /// against this backend (user testing, 2026-07-22).
+    /// only belongs here once it has been seen to work. The effort lists and
+    /// defaults mirror what the installed Codex advertises in `model/list`
+    /// (verified 2026-12-21).
     private static let reasoningEfforts: [String: (supported: [String], fallback: String)] = [
-        "gpt-5.5": (["low", "medium", "high", "xhigh"], "medium"),
-        "gpt-5.4": (["low", "medium", "high", "xhigh"], "medium"),
-        "gpt-5.4-mini": (["low", "medium", "high", "xhigh"], "medium"),
-        "gpt-5.3-codex-spark": (["low", "medium", "high", "xhigh"], "high"),
+        "gpt-6-luna": (["low", "medium", "high", "xhigh", "max"], "medium"),
+        "gpt-5.6-luna": (["low", "medium", "high", "xhigh", "max"], "medium"),
     ]
 
     static func supportedReasoningEfforts(for model: String) -> [String] {
