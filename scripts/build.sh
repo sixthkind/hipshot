@@ -10,6 +10,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."   # repo root: every path below is relative to it
 
 CONFIG="${1:-release}"
+# Dev build: ./scripts/build.sh debug --dev  (or HIPSHOT_DEV=1). Produces a separate
+# "HipShot Dev.app" with its own bundle id, so it runs beside the installed app and
+# keeps its own settings, keys and chats (AppPaths.supportFolderName).
+DEV=0
+if [ "${2:-}" = "--dev" ] || [ "${HIPSHOT_DEV:-0}" = "1" ]; then DEV=1; fi
 # Default identity: the self-signed "HipShot Self-Signed" certificate when this Mac
 # has it (RELEASES.md › One-time setup), else ad-hoc. It matters for more than
 # Gatekeeper: macOS keys folder permissions (Desktop, Documents, …) to the code's
@@ -55,11 +60,18 @@ swift build -c "$CONFIG" --scratch-path "$SCRATCH" --build-system native ${SDK:+
 
 BIN="$SCRATCH/$CONFIG/HipShot"
 APP="dist/HipShot.app"
+[ "$DEV" = 1 ] && APP="dist/HipShot Dev.app"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/HipShot"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+if [ "$DEV" = 1 ]; then
+    PLIST="$APP/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.sixthkind.hipshot.dev" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleName HipShot Dev" "$PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName HipShot Dev" "$PLIST"
+fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"   # CFBundleIconFile
 
 # SPM dependency resource bundles (KeyboardShortcuts localizations, SwiftMath's math
@@ -98,4 +110,4 @@ fi
 # (see Sources/HipShotBundleShim), and a copy that ran fine from .build/ shipped a
 # DMG that crashed on the first hotkey recorder or LaTeX message everywhere else.
 "$APP/Contents/MacOS/HipShot" --smoke-bundles
-echo "Run with: open $APP"
+echo "Run with: open \"$APP\""

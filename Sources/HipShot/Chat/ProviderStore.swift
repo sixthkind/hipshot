@@ -36,6 +36,11 @@ struct Provider: Identifiable, Codable, Equatable {
         self.freeTemplate = freeTemplate
     }
 
+    /// Custom rows, plus presets that are opt-in from Add Provider (Codex, OpenAI).
+    var isRemovable: Bool {
+        !isPreset || kind == .codexAppServer || baseURL == ProviderStore.openAIBaseURL
+    }
+
     // Provider lists persisted before the ChatGPT kind existed have no `kind` field.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -417,11 +422,18 @@ final class ProviderStore: ObservableObject {
     /// auth/transport code stays compiled so it can be re-enabled later.
     static let directChatGPTEnabled = false
 
+    static let openAIBaseURL = "https://api.openai.com/v1"
+
+    /// The OpenAI API provider: opt-in from Settings > Add Provider > APIs, so
+    /// it is not in `presets()`. Still `isPreset` for its capability defaults.
+    static func openAIPreset() -> Provider {
+        Provider(id: UUID(), name: "OpenAI", baseURL: openAIBaseURL, isPreset: true, defaultModel: "gpt-4o")
+    }
+
     static func presets() -> [Provider] {
         (directChatGPTEnabled ? [chatGPTPreset()] : []) + [
-            Provider(id: UUID(), name: "OpenAI", baseURL: "https://api.openai.com/v1", isPreset: true, defaultModel: "gpt-4o"),
-            Provider(id: UUID(), name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", isPreset: true, defaultModel: "openrouter/auto"),
             Provider(id: UUID(), name: "Ollama (local)", baseURL: "http://localhost:11434/v1", isPreset: true, defaultModel: ""),
+            Provider(id: UUID(), name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", isPreset: true, defaultModel: "openrouter/auto"),
         ]
     }
 
@@ -823,6 +835,17 @@ final class ProviderStore: ObservableObject {
         return provider.id
     }
 
+    /// Adds the OpenAI API provider once; a second request returns the existing one.
+    @discardableResult
+    func addOpenAI() -> UUID {
+        if let existing = providers.first(where: { $0.baseURL == Self.openAIBaseURL }) { return existing.id }
+        let provider = Self.openAIPreset()
+        providers.append(provider)
+        return provider.id
+    }
+
+    var hasOpenAI: Bool { providers.contains { $0.baseURL == Self.openAIBaseURL } }
+
     var hasCodexAppServer: Bool { providers.contains { $0.kind == .codexAppServer } }
 
     /// Adds a row preconfigured from a free-tier template — a normal custom
@@ -856,7 +879,7 @@ final class ProviderStore: ObservableObject {
     func remove(_ id: UUID) {
         guard providers.count > 1,
               let index = providers.firstIndex(where: { $0.id == id }),
-              !providers[index].isPreset || providers[index].kind == .codexAppServer else { return }
+              providers[index].isRemovable else { return }
         SecretStore.delete(account: id.uuidString)
         knownModels[id] = nil
         selectedModels[id] = nil

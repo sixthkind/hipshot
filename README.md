@@ -145,7 +145,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Status
 
-Version 0.2.2 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
+Version 0.2.3 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
 
 The direct ChatGPT-subscription path is unofficial and potentially risky, so it is disabled in the app (`ProviderStore.directChatGPTEnabled`); its code is kept dormant. Instead, HipShot delegates to the user's own Codex installation through the experimental `codex app-server` protocol. That path requires the user to install, authenticate, and maintain Codex, and may need compatibility updates as the protocol evolves.
 

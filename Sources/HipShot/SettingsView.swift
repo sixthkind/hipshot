@@ -509,7 +509,7 @@ struct SettingsView: View {
         .contentShape(Rectangle())
         .onTapGesture { toggleEditor(provider.id) }
         .contextMenu {
-            if !provider.isPreset || provider.kind == .codexAppServer {
+            if provider.isRemovable {
                 Button("Remove Provider…", role: .destructive) {
                     providerPendingDeletion = provider.id
                 }
@@ -549,6 +549,14 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(store.hasCodexAppServer)
+                }
+                Section("APIs") {
+                    Button("OpenAI") {
+                        let id = store.addOpenAI()
+                        keyDraft = store.key(for: id)
+                        editingID = id
+                    }
+                    .disabled(store.hasOpenAI)
                 }
                 Section("Free tiers") {
                     ForEach(FreeProviderTemplate.all) { template in
@@ -684,7 +692,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             capabilityRows(provider)
-            if !provider.isPreset || provider.kind == .codexAppServer {
+            if provider.isRemovable {
                 Button("Remove Provider…", role: .destructive) {
                     providerPendingDeletion = provider.id
                 }

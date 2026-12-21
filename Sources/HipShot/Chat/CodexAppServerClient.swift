@@ -842,7 +842,7 @@ enum CodexAppServerClient {
             appropriateFor: nil,
             create: true
         )
-        let directory = support.appending(path: "HipShot/codex-app-server-sandbox", directoryHint: .isDirectory)
+        let directory = support.appending(path: "\(AppPaths.supportFolderName)/codex-app-server-sandbox", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
