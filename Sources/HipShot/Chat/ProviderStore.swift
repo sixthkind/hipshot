@@ -41,11 +41,6 @@ struct Provider: Identifiable, Codable, Equatable {
         self.freeTemplate = freeTemplate
     }
 
-    /// Custom rows, plus presets that are opt-in from Add Provider (Codex, OpenAI).
-    var isRemovable: Bool {
-        !isPreset || kind == .codexAppServer || kind == .openCode || kind == .claudeCode || baseURL == "https://api.openai.com/v1"
-    }
-
     // Provider lists persisted before the ChatGPT kind existed have no `kind` field.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -405,6 +400,8 @@ final class ProviderStore: ObservableObject {
     }
 
     static let openAIBaseURL = "https://api.openai.com/v1"
+    static let openRouterBaseURL = "https://openrouter.ai/api/v1"
+    static let ollamaBaseURL = "http://localhost:11434/v1"
 
     /// The OpenAI API provider: opt-in from Settings > Add Provider > APIs, so
     /// it is not in `presets()`. Still `isPreset` for its capability defaults.
@@ -412,11 +409,18 @@ final class ProviderStore: ObservableObject {
         Provider(id: UUID(), name: "OpenAI", baseURL: openAIBaseURL, isPreset: true, defaultModel: "gpt-4o")
     }
 
+    static func ollamaPreset() -> Provider {
+        Provider(id: UUID(), name: "Ollama (local)", baseURL: ollamaBaseURL, isPreset: true, defaultModel: "")
+    }
+
+    static func openRouterPreset() -> Provider {
+        Provider(id: UUID(), name: "OpenRouter", baseURL: openRouterBaseURL, isPreset: true, defaultModel: "openrouter/auto")
+    }
+
+    /// What a fresh install starts with. Both are removable, and Settings ›
+    /// Add Provider re-adds them (`addOllama`, `addOpenRouter`).
     static func presets() -> [Provider] {
-        [
-            Provider(id: UUID(), name: "Ollama (local)", baseURL: "http://localhost:11434/v1", isPreset: true, defaultModel: ""),
-            Provider(id: UUID(), name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", isPreset: true, defaultModel: "openrouter/auto"),
-        ]
+        [ollamaPreset(), openRouterPreset()]
     }
 
     /// Presets dropped 2026-07-22. They stay in an existing list only while the
@@ -837,6 +841,29 @@ final class ProviderStore: ObservableObject {
 
     var hasOpenAI: Bool { providers.contains { $0.baseURL == Self.openAIBaseURL } }
 
+    /// Re-adds the OpenRouter preset once; a second request returns the existing
+    /// row (matched by base URL, so a hand-added one at that URL counts too).
+    @discardableResult
+    func addOpenRouter() -> UUID {
+        if let existing = providers.first(where: { $0.baseURL == Self.openRouterBaseURL }) { return existing.id }
+        let provider = Self.openRouterPreset()
+        providers.append(provider)
+        return provider.id
+    }
+
+    var hasOpenRouter: Bool { providers.contains { $0.baseURL == Self.openRouterBaseURL } }
+
+    /// Re-adds the Ollama preset once, like `addOpenRouter`.
+    @discardableResult
+    func addOllama() -> UUID {
+        if let existing = providers.first(where: { $0.baseURL == Self.ollamaBaseURL }) { return existing.id }
+        let provider = Self.ollamaPreset()
+        providers.append(provider)
+        return provider.id
+    }
+
+    var hasOllama: Bool { providers.contains { $0.baseURL == Self.ollamaBaseURL } }
+
     /// Adds the OpenCode provider (Settings > Add Provider). One only, like Codex.
     @discardableResult
     func addOpenCode() -> UUID {
@@ -1039,12 +1066,17 @@ final class ProviderStore: ObservableObject {
         return name
     }
 
-    /// Deletes a custom provider or the Codex app-server one (other presets stay). Drops its key and cached model
-    /// state too — the id is gone, so those entries could never be reached again.
+    /// Any provider can be removed except the last one: `selectedID` must
+    /// always name a provider (and an empty list is reseeded on launch).
+    /// Presets come back from Settings › Add Provider.
+    func canRemove(_ id: UUID) -> Bool {
+        providers.count > 1 && providers.contains { $0.id == id }
+    }
+
+    /// Deletes a provider. Drops its key and cached model state too — the id
+    /// is gone, so those entries could never be reached again.
     func remove(_ id: UUID) {
-        guard providers.count > 1,
-              let index = providers.firstIndex(where: { $0.id == id }),
-              providers[index].isRemovable else { return }
+        guard canRemove(id), let index = providers.firstIndex(where: { $0.id == id }) else { return }
         SecretStore.delete(account: id.uuidString)
         knownModels[id] = nil
         selectedModels[id] = nil

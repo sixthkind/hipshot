@@ -33,6 +33,8 @@ struct ChatView: View {
     @State private var dropTargeted = false
     @State private var historyShown = false
     @State private var modelPillHovered = false
+    @State private var projectPillHovered = false
+    @State private var projectsShown = false
     /// 7c switcher popover — the pill shows a pressed state while it's open.
     @State private var switcherShown = false
     @State private var actionPillHovered = false
@@ -219,11 +221,12 @@ struct ChatView: View {
         }
     }
 
-    /// Closes a tab; closing the last one leaves terminal mode.
+    /// Closes a tab; closing the last one of all (every project) leaves
+    /// terminal mode. A project's own last tab only closes that project.
     private func closeTerminalTab(_ session: TerminalSession) {
         // Leave terminal mode BEFORE the last session goes: an empty terminal
         // mode would start a fresh shell for itself.
-        if terminals.sessions.count <= 1 {
+        if terminals.isLastSession(session) {
             state.mode = .chat
             terminals.close(session)
         } else {
@@ -299,13 +302,49 @@ struct ChatView: View {
         .onPreferenceChange(HeaderWidthKey.self) { headerWidth = $0 }
     }
 
-    /// The header's left pill: the model switcher in chat mode, the session
+    /// The header's left pill: the model switcher in chat mode, the project
     /// switcher in terminal mode.
     @ViewBuilder
     private func leadingPill(compact: Bool) -> some View {
-        // Terminal mode: the tab bar below replaces the header's left pill.
         if state.mode == .chat {
             modelPill(compact: compact)
+        } else {
+            projectPill(compact: compact)
+        }
+    }
+
+    /// Terminal projects: separate groups of tabs. Each is named after its
+    /// first tab's folder until renamed; ⌘P (the pin binding) cycles them.
+    private func projectPill(compact: Bool) -> some View {
+        Button {
+            projectsShown.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "folder")
+                    .font(.system(size: 10, weight: .medium))
+                Text(terminals.activeProject?.name ?? "New project")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .layoutPriority(1)
+            }
+            .foregroundStyle(compact && (projectPillHovered || projectsShown) ? .primary : .secondary)
+            .padding(.horizontal, 11)
+            .padding(.vertical, compact ? 4 : 6)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Switch terminal project\(AppShortcut.pin.display.isEmpty ? "" : " — \(AppShortcut.pin.display) cycles")")
+        .fixedSize()
+        .modifier(OptionalPillBackground(enabled: !compact, hovered: projectPillHovered, pressed: projectsShown))
+        .onHover { projectPillHovered = $0 }
+        .popover(isPresented: $projectsShown, arrowEdge: .bottom) {
+            TerminalProjectSwitcher(store: terminals) {
+                projectsShown = false
+                state.focusBump += 1
+            }
         }
     }
 
@@ -378,7 +417,9 @@ struct ChatView: View {
             }
             Button {
                 if state.mode == .terminal {
-                    terminals.newSession()
+                    // ⌘N: a new project (⌘T is the new tab).
+                    terminals.newProject()
+                    state.focusBump += 1
                 } else {
                     store.newChat()
                 }
@@ -390,7 +431,7 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(for: .newChat)
-            .help((state.mode == .terminal ? "New terminal" : "New chat") + AppShortcut.newChat.hint)
+            .help((state.mode == .terminal ? "New project" : "New chat") + AppShortcut.newChat.hint)
             if terminalEnabled || state.mode == .terminal {
                 Button {
                     state.mode = state.mode == .terminal ? .chat : .terminal
@@ -417,7 +458,9 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(for: .pin)
-            .help((state.pinned ? "Unpin — hide when clicking away" : "Keep on top") + AppShortcut.pin.hint)
+            // In terminal mode the pin key cycles projects instead.
+            .help((state.pinned ? "Unpin — hide when clicking away" : "Keep on top")
+                  + (state.mode == .terminal ? "" : AppShortcut.pin.hint))
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: state.pinned)
         }
         .foregroundStyle(compact && actionPillHovered ? .primary : .secondary)

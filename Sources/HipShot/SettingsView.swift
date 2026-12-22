@@ -507,7 +507,7 @@ struct SettingsView: View {
         .contentShape(Rectangle())
         .onTapGesture { toggleEditor(provider.id) }
         .contextMenu {
-            if provider.isRemovable {
+            if store.canRemove(provider.id) {
                 Button("Remove Provider…", role: .destructive) {
                     providerPendingDeletion = provider.id
                 }
@@ -573,8 +573,23 @@ struct SettingsView: View {
                         editingID = id
                     }
                     .disabled(store.hasOpenAI)
+                    Button("OpenRouter") {
+                        let id = store.addOpenRouter()
+                        keyDraft = store.key(for: id)
+                        editingID = id
+                    }
+                    .disabled(store.hasOpenRouter)
                 }
-                Section("Free tiers") {
+                Section("Local") {
+                    Button("Ollama (local)") {
+                        let id = store.addOllama()
+                        keyDraft = store.key(for: id)
+                        editingID = id
+                    }
+                    .disabled(store.hasOllama)
+                }
+                // A nested Menu renders as a submenu that opens on hover.
+                Menu("Free Tiers") {
                     ForEach(FreeProviderTemplate.all) { template in
                         Button(template.name) {
                             let id = store.addTemplate(template)
@@ -582,10 +597,10 @@ struct SettingsView: View {
                             editingID = id
                         }
                     }
-                }
-                Divider()
-                Button("More free APIs…") {
-                    NSWorkspace.shared.open(FreeProviderTemplate.directoryURL)
+                    Divider()
+                    Button("More free APIs…") {
+                        NSWorkspace.shared.open(FreeProviderTemplate.directoryURL)
+                    }
                 }
             } label: {
                 Text("Add Provider…")
@@ -733,7 +748,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             capabilityRows(provider)
-            if provider.isRemovable {
+            if store.canRemove(provider.id) {
                 Button("Remove Provider…", role: .destructive) {
                     providerPendingDeletion = provider.id
                 }

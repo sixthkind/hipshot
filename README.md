@@ -23,6 +23,8 @@ Sometimes you want your coding harness rather than a chat, so there's a terminal
 
 <p align="center"><img src="Resources/screenshot2.png" width="720" alt="HipShot panel over a desktop"></p>
 
+Tabs are grouped into **projects**: the selector at the top left (where the model picker sits in chat) switches between groups of tabs or starts a new one (**⌘N**), and **⌘P** cycles through them. Each project is named after its first tab's folder until you rename it with the pencil in the selector (clear the name to go back to the folder).
+
 There's status indicator in your notch, so you can monitor your little bots, and know when they need some attention.
 
 
@@ -86,7 +88,7 @@ There is no Xcode project — it's plain SwiftPM (`Package.swift`) plus `scripts
 Open Settings from the menu bar icon or **⌘,** inside the panel. It has five tabs:
 
 - **General** — appearance, accent color, panel style (floating or notch), whether chat and terminal remember their expanded size separately, glass tint, and update checks.
-- **Providers** — pick a preset or add a custom OpenAI-compatible endpoint, paste an API key, and fetch the model list.
+- **Providers** — pick a preset or add a custom OpenAI-compatible endpoint, paste an API key, and fetch the model list. Any provider can be removed (Remove Provider… at the bottom of its settings); OpenRouter, Ollama and the others come back from **Add Provider…**.
 - **Commands** — edit the system prompt and define slash commands.
 - **Shortcuts** — record the global hotkey and every in-panel shortcut (see [Keyboard shortcuts](#keyboard-shortcuts)).
 - **Terminal** — turn terminal mode on, choose the shell, and set the quick-start programs.
@@ -113,13 +115,13 @@ Defaults are below; all of them except Esc, ⌘W, ⌘, and the text-entry keys c
 | --- | --- |
 | ⌥Space | show / hide the panel (global) |
 | Esc | hide the panel |
-| ⌘N | new chat (new terminal tab in terminal mode) |
+| ⌘N | new chat (new project in terminal mode) |
 | ⌘Y | history popover (↑/↓ select, ↩ open, ⌘⌫ delete) |
 | ⌘F | expand the panel to a large part of the screen, and back (a bigger window, not macOS full screen; the choice is remembered until you turn it off) |
 | ⇧⌘F | find in chat (⌘G / ⇧⌘G or ↑/↓ to step, Esc to close) |
 | ⌘E | large draft editor |
 | ⌘↩ | send |
-| ⌘P | pin the panel open |
+| ⌘P | pin the panel open; in terminal mode, next project |
 | ⇧⌘T | switch between chat and terminal (when enabled) |
 | ⌘T / ⌘W | new / close terminal tab (in terminal mode) |
 | ⌘[ / ⌘] (or ⌥⌘← / ⌥⌘→) | previous / next terminal tab, or in chat back / forward through your conversation history |

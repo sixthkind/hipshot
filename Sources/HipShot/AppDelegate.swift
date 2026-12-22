@@ -252,7 +252,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if panelController.state.mode == .terminal, terminals.active != nil {
                 // Mode first when it is the last tab: an empty terminal mode
                 // would start a fresh shell for itself.
-                if terminals.sessions.count <= 1 { panelController.state.mode = .chat }
+                if let active = terminals.active, terminals.isLastSession(active) {
+                    panelController.state.mode = .chat
+                }
                 terminals.closeActive()
                 panelController.state.focusBump += 1
                 return

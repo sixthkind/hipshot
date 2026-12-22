@@ -270,6 +270,10 @@ final class PanelController: NSObject, NSWindowDelegate {
                 // Terminal mode only; in chat ⌘T is not ours.
                 guard terminalOn, self.state.mode == .terminal else { return false }
                 terminals.newSession()
+            case .nextProject:
+                // Terminal mode only; in chat the key is the pin button's.
+                guard terminalOn, self.state.mode == .terminal else { return false }
+                terminals.cycleProject(by: 1)
             case .toggleMode:
                 guard terminalOn else { return false }
                 self.state.mode = self.state.mode == .terminal ? .chat : .terminal

@@ -69,9 +69,9 @@ enum AppShortcut: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .newChat: "New chat / terminal"
+        case .newChat: "New chat / terminal project"
         case .history: "Recent chats"
-        case .pin: "Keep on top"
+        case .pin: "Keep on top / next terminal project"
         case .editor: "Expand / close editor"
         case .expand: "Expand / shrink panel"
         case .find: "Find in chat"
