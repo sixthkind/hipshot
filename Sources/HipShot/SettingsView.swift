@@ -57,6 +57,7 @@ struct SettingsView: View {
     @AppStorage(CodexAppServerClient.executablePathKey) private var codexExecutablePath = ""
     @AppStorage(OpenCodeACPClient.executablePathKey) private var openCodeExecutablePath = ""
     @AppStorage(ClaudeCodeClient.executablePathKey) private var claudeCodeExecutablePath = ""
+    @AppStorage(ClaudeCodeClient.preferLatestModelsKey) private var claudeCodePrefersLatestModels = true
     @AppStorage(OpenCodeACPClient.ModelGroup.go.defaultsKey) private var openCodeGoModels = true
     @AppStorage(OpenCodeACPClient.ModelGroup.free.defaultsKey) private var openCodeFreeModels = true
     @AppStorage(OpenCodeACPClient.ModelGroup.paid.defaultsKey) private var openCodePaidModels = false
@@ -67,14 +68,6 @@ struct SettingsView: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginItemError: String?
 
-    // ChatGPT sign-in state. Auth itself lives in ChatGPTAuth (SecretStore-backed);
-    // `chatGPTAuthTick` just forces re-render after sign-in/out completes.
-    @State private var chatGPTSignInTask: Task<Void, Never>?
-    @State private var chatGPTAuthError: String?
-    @State private var chatGPTAuthTick = false
-    // Bumped on every sign-in/cancel so a stale attempt can't clobber the shared
-    // UI state of a newer one (cancel-then-reclick race).
-    @State private var chatGPTSignInGeneration = 0
     /// Custom provider awaiting delete confirmation (removal drops its API key).
     @State private var providerPendingDeletion: UUID?
     /// The one provider row disclosed for editing (delta 5, 7b). Nothing here
@@ -545,7 +538,7 @@ struct SettingsView: View {
                     editingID = id
                 }
                 Section("Subscriptions") {
-                    Button("Codex (installed app)") {
+                    Button(ProviderStore.codexAppServerProviderName) {
                         let id = store.addCodexAppServer()
                         keyDraft = ""
                         editingID = id
@@ -554,7 +547,7 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(store.hasCodexAppServer)
-                    Button("OpenCode (installed app)") {
+                    Button(ProviderStore.openCodeProviderName) {
                         let id = store.addOpenCode()
                         keyDraft = ""
                         editingID = id
@@ -563,7 +556,7 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(store.hasOpenCode)
-                    Button("Claude Code (installed app)") {
+                    Button(ProviderStore.claudeCodeProviderName) {
                         let id = store.addClaudeCode()
                         keyDraft = ""
                         editingID = id
@@ -607,16 +600,11 @@ struct SettingsView: View {
     /// Green-dot law (delta 5): identical predicate to `configuredProviders`, so a
     /// green row here is exactly a row the panel's switcher offers.
     private func providerIsReady(_ provider: Provider) -> Bool {
-        _ = chatGPTAuthTick // re-read the dot when sign-in state changes
-        return store.isConfigured(provider)
+        store.isConfigured(provider)
     }
 
     private func providerSubtitle(_ provider: Provider) -> String {
-        if provider.kind == .chatGPT {
-            _ = chatGPTAuthTick
-            guard ChatGPTAuth.isSignedIn else { return "Not signed in · unofficial direct access" }
-            return "Signed in · \(ChatGPTAuth.planLabel ?? "your ChatGPT plan") · unofficial"
-        }
+        if provider.kind == .legacyChatGPT { return "Removed" }
         if provider.kind == .codexAppServer {
             switch store.codexAppServerStatus {
             case .unknown: return "Not checked"
@@ -704,9 +692,7 @@ struct SettingsView: View {
     private func editorBand(_ provider: Provider) -> some View {
         let index = store.providers.firstIndex { $0.id == provider.id }
         VStack(alignment: .leading, spacing: 8) {
-            if provider.kind == .chatGPT {
-                chatGPTAuthRows
-            } else if provider.kind == .codexAppServer {
+            if provider.kind == .codexAppServer {
                 codexAppServerRows
             } else if provider.kind == .openCode {
                 openCodeRows
@@ -847,12 +833,14 @@ struct SettingsView: View {
 
     private func capabilityNotice(_ provider: Provider) -> String {
         switch provider.kind {
-        case .chatGPT, .codexAppServer:
+        case .codexAppServer:
             return "Images are sent to the model; PDFs go as extracted text (this route has no file upload)."
         case .openCode:
             return "Text only for now: images are not sent through OpenCode, and PDFs go as extracted text."
         case .claudeCode:
             return "Text only for now: images are not sent through Claude Code, and PDFs go as extracted text."
+        case .legacyChatGPT:
+            return ""
         case .openAICompatible:
             if provider.isPreset, provider.baseURL.contains("api.openai.com") {
                 return "Images and PDFs are sent to the model directly; one that rejects them shows an explicit error."
@@ -893,98 +881,6 @@ struct SettingsView: View {
             .frame(width: 230)
             .fixedSize()
         }
-    }
-
-    /// Sign-in UI for the ChatGPT provider — replaces the Base URL/API key fields.
-    /// Uses your ChatGPT Plus/Pro subscription via the same OAuth flow as Codex CLI.
-    @ViewBuilder
-    private var chatGPTAuthRows: some View {
-        let _ = chatGPTAuthTick // re-evaluate when sign-in state changes
-        if ChatGPTAuth.isSignedIn {
-            HStack {
-                Label {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Signed in with ChatGPT")
-                        let detail = [ChatGPTAuth.accountEmail, ChatGPTAuth.planLabel]
-                            .compactMap { $0 }.joined(separator: " · ")
-                        if !detail.isEmpty {
-                            Text(detail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } icon: {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                }
-                Spacer()
-                Button("Sign Out", role: .destructive) {
-                    ChatGPTAuth.signOut()
-                    chatGPTAuthTick.toggle()
-                }
-            }
-        } else if chatGPTSignInTask != nil {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Waiting for the browser sign-in…")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Cancel") {
-                    chatGPTSignInGeneration += 1
-                    chatGPTSignInTask?.cancel()
-                    chatGPTSignInTask = nil
-                }
-            }
-        } else {
-            HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Use your ChatGPT subscription")
-                    Text("Opens chatgpt.com to authorize. Works with Plus/Pro; usage counts against your plan's limits.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Sign in with ChatGPT") {
-                    chatGPTAuthError = nil
-                    chatGPTSignInGeneration += 1
-                    let generation = chatGPTSignInGeneration
-                    chatGPTSignInTask = Task {
-                        do {
-                            try await ChatGPTAuth.signIn()
-                        } catch is CancellationError {
-                            // user cancelled — no error row
-                        } catch let error as URLError where error.code == .cancelled {
-                            // cancelled during the token-exchange request (URLSession
-                            // throws URLError, not CancellationError) — also silent
-                        } catch {
-                            if generation == chatGPTSignInGeneration {
-                                chatGPTAuthError = error.localizedDescription
-                            }
-                        }
-                        // Only the latest attempt owns the shared UI state.
-                        guard generation == chatGPTSignInGeneration else { return }
-                        chatGPTSignInTask = nil
-                        chatGPTAuthTick.toggle()
-                        if ChatGPTAuth.isSignedIn {
-                            store.applyChatGPTCatalog()
-                        }
-                    }
-                }
-            }
-        }
-        if let error = chatGPTAuthError {
-            Label(error, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(.red)
-        }
-        Label {
-            Text("Risk warning: this direct subscription route is unofficial. It calls a ChatGPT/Codex backend that is not documented for third-party apps, so it may stop working and may carry account or terms risk. Prefer the separate Codex app-server provider when possible.")
-        } icon: {
-            Image(systemName: "exclamationmark.triangle.fill")
-        }
-        .font(.caption)
-        .foregroundStyle(.orange)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Local OpenCode bridge (OpenCode Go models). Installation and login belong
@@ -1123,6 +1019,15 @@ struct SettingsView: View {
                 .disabled(store.claudeCodeStatus == .checking)
         }
         .font(.caption)
+
+        editorField("Models") {
+            Toggle("Prefer Latest Models", isOn: $claudeCodePrefersLatestModels)
+                .toggleStyle(.checkbox)
+                .help("On: Sonnet, Opus, Fable and Haiku, each always the newest version. Off: every model version your Claude Code offers, by full name.")
+                .onChange(of: claudeCodePrefersLatestModels) { _, _ in
+                    Task { await store.reloadClaudeCodeModels() }
+                }
+        }
 
         Label {
             Text("You must install and maintain Claude Code yourself and sign in by running `claude` in Terminal. HipShot does not install Claude Code or copy its credentials; it only starts your local `claude` in its non-interactive mode, and replies count toward your Claude plan's usage.")

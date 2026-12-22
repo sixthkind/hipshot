@@ -19,7 +19,7 @@ It *shoots* out of your notch to answer anything you need. No more switching to 
 It works well with locally run models in ollama, or lightweight/free cloud models (like openrouter/free)
 
 ## Terminal
-Once you try it, you'll be pretty annoyed that the big labs keep their expensive frontier model subscriptions locked to their own apps -- Which Is why I added a terminal, letting you launch your favorite coding harness. Run claude code, codex, opencode, or any other command line interface straight from your macbook's beautiful notch.
+Sometimes you want your coding harness rather than a chat, so there's a terminal too. Run Claude Code, Codex, OpenCode, or any other command line tool straight from your MacBook's beautiful notch. (If you'd rather just *chat* with the plan you already pay for, see [Using your own subscriptions](#using-your-own-subscriptions).)
 
 <p align="center"><img src="Resources/screenshot2.png" width="720" alt="HipShot panel over a desktop"></p>
 
@@ -139,6 +139,30 @@ HIPSHOT_API_KEY=… .build/debug/HipShot --smoke              # live streaming r
 
 A dozen more cover attachments, persistence, providers, prompt recall, cross-chat search, reasoning, the typewriter reveal and the Codex app-server transport (against fake fixtures, so they cost no subscription quota). See [CONTRIBUTING.md](CONTRIBUTING.md) for the full list, the rules for running them, and the performance constraints to respect when changing the transcript or composer.
 
+## Using your own subscriptions
+
+HipShot can also chat through a coding CLI you have **already installed and signed into yourself**, so the replies come out of your own plan. Add one from **Settings › Providers › Add Provider › Subscriptions**:
+
+| Provider | What HipShot runs | Billed to |
+| --- | --- | --- |
+| Codex (installed CLI) | your `codex app-server` | your ChatGPT plan |
+| OpenCode (installed CLI) | your `opencode acp` | OpenCode Go / free models (paid models off by default) |
+| Claude Code (installed CLI) | your `claude -p` | your Claude plan |
+
+How it stays on the right side of each vendor's rules:
+
+- **HipShot never signs you in, and never sees, stores or forwards your credentials.** Sign-in happens only in the vendor's own CLI (run `codex`, `opencode` or `claude` once in Terminal). HipShot doesn't install, update or modify those programs, or touch their config.
+- **It's a chat transport, not an agent.** Each CLI runs in an empty scratch folder with every tool switched off (web search only when the globe is on), so it can't read your files or run commands. Your hooks, plugins and MCP servers are ignored. If a CLI reports any tool HipShot didn't ask for, the message is stopped before its reply is used.
+- **Nothing piles up.** Each message is a fresh, throwaway session, and nothing is saved to your Codex, OpenCode or Claude Code history.
+- **Text only for now** on OpenCode and Claude Code. Codex also takes images.
+- **Claude Code models:** with **Prefer Latest Models** on (the default), you pick from `sonnet`, `opus`, `fable` and `haiku`, each always the newest version. Turn it off in the provider's settings to pick from every version your Claude Code offers, such as `claude-opus-4-8`. The list comes from Claude Code itself, without using any of your plan.
+
+This is meant for **personal use of your own subscription on your own Mac**: no shared accounts, no hosting it for others. Your use stays subject to each vendor's terms and usage limits, which can change at any time. The Codex app-server protocol is experimental and may need compatibility updates.
+
+HipShot is an independent project. It is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or OpenCode. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI. The names are used here only to say which installed program HipShot launches.
+
+Checks: `.build/debug/HipShot --check-claudecode` (no usage), `--smoke-claudecode` (a few short haiku turns), `--smoke-opencode` (a little Go quota), `--check-codex-app-server` (no usage).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
@@ -146,12 +170,6 @@ MIT — see [LICENSE](LICENSE).
 ## Status
 
 Version 0.2.3 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
-
-The direct ChatGPT-subscription path is unofficial and potentially risky, so it is disabled in the app (`ProviderStore.directChatGPTEnabled`); its code is kept dormant. Instead, HipShot delegates to the user's own Codex installation through the experimental `codex app-server` protocol. That path requires the user to install, authenticate, and maintain Codex, and may need compatibility updates as the protocol evolves.
-
-Similarly, **Add Provider → Subscriptions → OpenCode (installed app)** drives your own `opencode acp` process to use OpenCode Go and OpenCode's free models. HipShot switches OpenCode to a built-in agent with every tool denied (and blocks the message if that switch isn't confirmed), sends text only for now, and never touches your OpenCode config or credentials. Check it with `.build/debug/HipShot --smoke-opencode` (uses a little Go quota).
-
-**Add Provider → Subscriptions → Claude Code (installed app)** runs your own signed-in `claude` in its non-interactive mode (`claude -p`), one process per message, using your Claude plan. Every tool is switched off (web search only when the globe is on), your hooks, plugins and MCP servers are ignored, and the message is stopped if Claude Code reports any other tool. Nothing is saved to your Claude Code history. Models are the `sonnet`, `opus`, `fable` and `haiku` aliases, which always point at the newest model of each. Text only for now. Check it with `.build/debug/HipShot --check-claudecode` (no usage) or `--smoke-claudecode` (a few short haiku turns). This is meant for your own use of your own subscription; Anthropic doesn't allow third-party apps to offer claude.ai sign-in to their users.
 
 ---
 

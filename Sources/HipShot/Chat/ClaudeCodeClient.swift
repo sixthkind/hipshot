@@ -26,6 +26,16 @@ enum ClaudeCodeStatus: Equatable {
 /// History is inlined into the prompt, since each process starts fresh.
 enum ClaudeCodeClient {
     static let executablePathKey = "claudeCodeExecutablePath"
+    /// Settings › Providers › Claude Code › "Prefer Latest Models". On (the
+    /// default): only the family aliases below. Off: every model version the
+    /// installed Claude Code offers this account, by full id.
+    static let preferLatestModelsKey = "claudeCode.preferLatestModels"
+    static var prefersLatestModels: Bool {
+        // `bool(forKey:)`, not `as? Bool`: it also reads "NO"/"0" strings (a
+        // `-claudeCode.preferLatestModels NO` launch argument arrives as one).
+        let defaults = UserDefaults.standard
+        return defaults.object(forKey: preferLatestModelsKey) == nil ? true : defaults.bool(forKey: preferLatestModelsKey)
+    }
     /// Aliases, not dated ids: Claude Code maps each to the newest model of that
     /// family, so new releases need no HipShot update.
     static let models = ["sonnet", "opus", "fable", "haiku"]
@@ -36,6 +46,8 @@ enum ClaudeCodeClient {
     struct Inspection: Sendable {
         var models: [String]
         var defaultModel: String
+        /// Effort levels per model; an empty list means the model takes no `--effort`.
+        var efforts: [String: [String]]
         /// "claude.ai · team" style summary of the sign-in, when known.
         var detail: String?
     }
@@ -106,7 +118,92 @@ enum ClaudeCodeClient {
         }
         let detail = [status["authMethod"] as? String, status["subscriptionType"] as? String]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        return Inspection(models: models, defaultModel: defaultModel, detail: detail.isEmpty ? nil : detail)
+        var inspection = Inspection(
+            models: models, defaultModel: defaultModel,
+            efforts: Dictionary(uniqueKeysWithValues: models.map { ($0, efforts) }),
+            detail: detail.isEmpty ? nil : detail
+        )
+        if !prefersLatestModels {
+            let catalog = try fullCatalogBlocking(executable: executable)
+            inspection.models = catalog.models
+            inspection.defaultModel = catalog.defaultModel
+            inspection.efforts = catalog.efforts
+        }
+        return inspection
+    }
+
+    // MARK: - Full model catalog
+
+    struct Catalog: Equatable, Sendable {
+        var models: [String]
+        var defaultModel: String
+        var efforts: [String: [String]]
+    }
+
+    private static let catalogRequestID = "hipshot-models"
+
+    /// Every model version this Claude Code offers the signed-in account, from
+    /// the same `initialize` handshake the Agent SDK uses for its model list.
+    /// The request goes in and stdin closes: Claude Code answers and exits
+    /// without starting a model turn, so this costs no usage.
+    private static func fullCatalogBlocking(executable: URL) throws -> Catalog {
+        let request: [String: Any] = [
+            "type": "control_request",
+            "request_id": catalogRequestID,
+            "request": ["subtype": "initialize"],
+        ]
+        let line = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self) + "\n"
+        let child = try ChildProcess(
+            executable: executable,
+            arguments: [
+                "-p",
+                "--input-format", "stream-json",
+                "--output-format", "stream-json", "--verbose",
+                "--tools", "",
+                "--strict-mcp-config",
+                "--setting-sources", "",
+                "--settings", #"{"autoMemoryEnabled":false}"#,
+                "--no-session-persistence",
+            ],
+            directory: try sandboxDirectory(),
+            input: line,
+            inactivityTimeout: 20
+        )
+        defer { child.stop() }
+        while let event = try child.nextEvent() {
+            guard event["type"] as? String == "control_response",
+                  let response = event["response"] as? [String: Any],
+                  response["request_id"] as? String == catalogRequestID else { continue }
+            guard response["subtype"] as? String == "success",
+                  let entries = (response["response"] as? [String: Any])?["models"] as? [[String: Any]],
+                  let catalog = parseCatalog(entries) else { break }
+            return catalog
+        }
+        throw ClientError(message: "Claude Code did not report its model list. Update Claude Code (`claude update`), or turn Prefer Latest Models back on.\(child.stderrSuffix())")
+    }
+
+    /// One row per distinct model id, in Claude Code's own order. Aliases
+    /// (`opus`) are listed under the version they resolve to (`claude-opus-5-5`)
+    /// so each version appears once; the "default" pseudo-entry is skipped.
+    /// Internal so the smoke harness can check it against a fixture.
+    static func parseCatalog(_ entries: [[String: Any]]) -> Catalog? {
+        var models: [String] = []
+        var efforts: [String: [String]] = [:]
+        var preferredDefault: String?
+        for entry in entries {
+            let value = entry["value"] as? String ?? ""
+            guard value != "default",
+                  let id = (entry["resolvedModel"] as? String).flatMap({ $0.isEmpty ? nil : $0 })
+                    ?? (value.isEmpty ? nil : value),
+                  efforts[id] == nil else { continue }
+            models.append(id)
+            efforts[id] = entry["supportsEffort"] as? Bool == true
+                ? (entry["supportedEffortLevels"] as? [String] ?? [])
+                : []
+            if value == defaultModel { preferredDefault = id }
+        }
+        guard let first = models.first else { return nil }
+        return Catalog(models: models, defaultModel: preferredDefault ?? first, efforts: efforts)
     }
 
     // MARK: - Turn
@@ -318,8 +415,18 @@ enum ClaudeCodeClient {
         return directory
     }
 
+    /// Credential variables Claude Code would otherwise prefer over its own
+    /// stored login. HipShot never supplies or forwards a credential: dropping
+    /// these means Claude Code always signs in exactly as the user set it up
+    /// in Terminal, and a key that merely happens to be in HipShot's launch
+    /// environment can't silently switch the provider to API billing.
+    static let strippedEnvironmentKeys: Set<String> = [
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+    ]
+
     private static func childEnvironment(executable: URL) -> [String: String] {
         var environment = ProcessInfo.processInfo.environment
+        for key in strippedEnvironmentKeys { environment[key] = nil }
         let directory = executable.deletingLastPathComponent().path
         environment["PATH"] = [directory, "/opt/homebrew/bin", "/usr/local/bin", environment["PATH"] ?? "/usr/bin:/bin"]
             .joined(separator: ":")

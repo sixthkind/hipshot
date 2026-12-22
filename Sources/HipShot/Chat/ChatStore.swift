@@ -248,15 +248,14 @@ final class ChatStore: ObservableObject {
             return
         }
         switch config.kind {
-        case .chatGPT:
-            if !ChatGPTAuth.isSignedIn {
-                messages.append(ChatMessage(
-                    role: .error,
-                    text: "Not signed in to ChatGPT. Right-click the menu bar icon → Settings… → Providers → Sign in with ChatGPT."
-                ))
-                persist()
-                return
-            }
+        case .legacyChatGPT:
+            // Migration drops these rows; this only guards a stale config.
+            messages.append(ChatMessage(
+                role: .error,
+                text: "The direct ChatGPT sign-in was removed. Add Codex (installed CLI) in Settings → Providers to use your ChatGPT plan."
+            ))
+            persist()
+            return
         case .codexAppServer:
             // No pre-flight here on purpose. CodexAppServerClient resolves the
             // executable itself and reports a missing install / missing
@@ -332,11 +331,9 @@ final class ChatStore: ObservableObject {
         // Same event stream either way — only the wire protocol differs.
         let stream: AsyncStream<ChatStreamEvent>
         switch config.kind {
-        case .chatGPT:
-            stream = CodexResponsesClient.run(
-                history: history, config: config, webAccess: webAccess,
-                sessionID: conversationID.uuidString.lowercased()
-            )
+        case .legacyChatGPT:
+            // Unreachable: the pre-flight above returns for this kind.
+            stream = AsyncStream { $0.finish() }
         case .codexAppServer:
             stream = CodexAppServerClient.run(history: history, config: config, webSearch: codexWebSearch)
         case .openCode:
