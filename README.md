@@ -151,6 +151,8 @@ The direct ChatGPT-subscription path is unofficial and potentially risky, so it 
 
 Similarly, **Add Provider → Subscriptions → OpenCode (installed app)** drives your own `opencode acp` process to use OpenCode Go and OpenCode's free models. HipShot switches OpenCode to a built-in agent with every tool denied (and blocks the message if that switch isn't confirmed), sends text only for now, and never touches your OpenCode config or credentials. Check it with `.build/debug/HipShot --smoke-opencode` (uses a little Go quota).
 
+**Add Provider → Subscriptions → Claude Code (installed app)** runs your own signed-in `claude` in its non-interactive mode (`claude -p`), one process per message, using your Claude plan. Every tool is switched off (web search only when the globe is on), your hooks, plugins and MCP servers are ignored, and the message is stopped if Claude Code reports any other tool. Nothing is saved to your Claude Code history. Models are the `sonnet`, `opus`, `fable` and `haiku` aliases, which always point at the newest model of each. Text only for now. Check it with `.build/debug/HipShot --check-claudecode` (no usage) or `--smoke-claudecode` (a few short haiku turns). This is meant for your own use of your own subscription; Anthropic doesn't allow third-party apps to offer claude.ai sign-in to their users.
+
 ---
 
 <sub>HipShot began as a fork of [PopChat](https://github.com/lec77/PopChat) by [Le Chen](https://github.com/lec77), used under the [MIT License](LICENSE). Terminal mode is built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) by Miguel de Icaza (MIT).</sub>

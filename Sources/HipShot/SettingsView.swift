@@ -56,6 +56,7 @@ struct SettingsView: View {
     @AppStorage(UpdateChecker.automaticChecksKey) private var automaticUpdateChecks = true
     @AppStorage(CodexAppServerClient.executablePathKey) private var codexExecutablePath = ""
     @AppStorage(OpenCodeACPClient.executablePathKey) private var openCodeExecutablePath = ""
+    @AppStorage(ClaudeCodeClient.executablePathKey) private var claudeCodeExecutablePath = ""
     @AppStorage(OpenCodeACPClient.ModelGroup.go.defaultsKey) private var openCodeGoModels = true
     @AppStorage(OpenCodeACPClient.ModelGroup.free.defaultsKey) private var openCodeFreeModels = true
     @AppStorage(OpenCodeACPClient.ModelGroup.paid.defaultsKey) private var openCodePaidModels = false
@@ -562,6 +563,15 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(store.hasOpenCode)
+                    Button("Claude Code (installed app)") {
+                        let id = store.addClaudeCode()
+                        keyDraft = ""
+                        editingID = id
+                        if store.claudeCodeStatus == .unknown {
+                            Task { await store.refreshClaudeCode() }
+                        }
+                    }
+                    .disabled(store.hasClaudeCode)
                 }
                 Section("APIs") {
                     Button("OpenAI") {
@@ -629,6 +639,16 @@ struct SettingsView: View {
             case .failed: return "OpenCode unavailable"
             }
         }
+        if provider.kind == .claudeCode {
+            switch store.claudeCodeStatus {
+            case .unknown: return "Not checked"
+            case .checking: return "Checking installed Claude Code…"
+            case .ready(let detail): return detail.map { "Installed Claude Code · \($0)" } ?? "Installed Claude Code · signed in"
+            case .missing: return "Claude Code not found · install it yourself"
+            case .notSignedIn: return "Claude Code installed · run claude to sign in"
+            case .failed: return "Claude Code unavailable"
+            }
+        }
         let host = URL(string: provider.baseURL)?.host ?? provider.baseURL
         let isLocal = ["localhost", "127.0.0.1"].contains(host)
         guard store.isConfigured(provider) else {
@@ -666,6 +686,10 @@ struct SettingsView: View {
                store.openCodeStatus == .unknown {
                 Task { await store.refreshOpenCode() }
             }
+            if store.providers.first(where: { $0.id == id })?.kind == .claudeCode,
+               store.claudeCodeStatus == .unknown {
+                Task { await store.refreshClaudeCode() }
+            }
         }
     }
 
@@ -686,6 +710,8 @@ struct SettingsView: View {
                 codexAppServerRows
             } else if provider.kind == .openCode {
                 openCodeRows
+            } else if provider.kind == .claudeCode {
+                claudeCodeRows
             } else if let index {
                 if let template = FreeProviderTemplate.named(provider.freeTemplate) {
                     freeTierNotice(template)
@@ -825,6 +851,8 @@ struct SettingsView: View {
             return "Images are sent to the model; PDFs go as extracted text (this route has no file upload)."
         case .openCode:
             return "Text only for now: images are not sent through OpenCode, and PDFs go as extracted text."
+        case .claudeCode:
+            return "Text only for now: images are not sent through Claude Code, and PDFs go as extracted text."
         case .openAICompatible:
             if provider.isPreset, provider.baseURL.contains("api.openai.com") {
                 return "Images and PDFs are sent to the model directly; one that rejects them shows an explicit error."
@@ -1039,6 +1067,78 @@ struct SettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
 
         Text("Web search: OpenCode's own search, switched by the globe in the chat input. It only searches (it can't open pages), and the engine choice in Settings → Providers → Web Search doesn't apply to this provider.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Local Claude Code bridge. Installation and sign-in belong to Claude Code;
+    /// HipShot only starts `claude -p` with every tool switched off.
+    @ViewBuilder
+    private var claudeCodeRows: some View {
+        editorField("Claude Code path") {
+            HStack(spacing: 6) {
+                TextField("Auto-detect", text: $claudeCodeExecutablePath)
+                    .help("Leave empty to auto-detect, or enter the path `which claude` prints in Terminal.")
+                    .onChange(of: claudeCodeExecutablePath) { _, _ in
+                        store.invalidateClaudeCode()
+                    }
+                Button("Locate…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = true
+                    panel.canChooseDirectories = false
+                    panel.allowsMultipleSelection = false
+                    panel.showsHiddenFiles = true
+                    panel.message = "Select the claude executable (the path `which claude` prints in Terminal)."
+                    if panel.runModal() == .OK, let url = panel.url {
+                        claudeCodeExecutablePath = url.path
+                    }
+                }
+            }
+        }
+        HStack(spacing: 8) {
+            switch store.claudeCodeStatus {
+            case .checking:
+                ProgressView().controlSize(.small)
+                Text("Checking Claude Code's sign-in…").foregroundStyle(.secondary)
+            case .ready(let detail):
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Text(detail.map { "Signed in · \($0)" } ?? "Signed in")
+            case .missing:
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                Text("Claude Code not found — run `which claude` in Terminal and paste the result above, or click Locate…")
+                    .lineLimit(3)
+            case .notSignedIn:
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                Text("Not signed in — run `claude` in Terminal and sign in").lineLimit(2)
+            case .failed(let message):
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                Text(message).lineLimit(2)
+            case .unknown:
+                Image(systemName: "questionmark.circle").foregroundStyle(.secondary)
+                Text("Not checked yet").foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("Check Again") { Task { await store.refreshClaudeCode() } }
+                .disabled(store.claudeCodeStatus == .checking)
+        }
+        .font(.caption)
+
+        Label {
+            Text("You must install and maintain Claude Code yourself and sign in by running `claude` in Terminal. HipShot does not install Claude Code or copy its credentials; it only starts your local `claude` in its non-interactive mode, and replies count toward your Claude plan's usage.")
+        } icon: {
+            Image(systemName: "info.circle.fill")
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+
+        Text("Chat-only safety: HipShot starts Claude Code with every tool switched off except web search (shell, files and page fetching stay off), and without your hooks, plugins or MCP servers. If Claude Code reports any other tool, the message is stopped. Nothing is saved to your Claude Code history.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+        Text("Web search: Claude Code's own search, switched by the globe in the chat input. It only searches (it can't open pages), and the engine choice in Settings → Providers → Web Search doesn't apply to this provider.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

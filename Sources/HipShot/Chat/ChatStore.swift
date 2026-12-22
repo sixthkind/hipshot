@@ -265,7 +265,7 @@ final class ChatStore: ObservableObject {
             // duplicates its message (they had already drifted) and puts its
             // filesystem probing on the main thread in the send path.
             break
-        case .openCode:
+        case .openCode, .claudeCode:
             // Like Codex: the client resolves the binary and reports a missing
             // install or login as an error event.
             break
@@ -287,7 +287,8 @@ final class ChatStore: ObservableObject {
         // instead switches Codex's NATIVE web_search on at launch.
         let codexWebSearch = config.kind == .codexAppServer && Self.webSearchEnabled
         let openCodeWebSearch = config.kind == .openCode && Self.webSearchEnabled
-        let webAccess = (config.kind == .codexAppServer || config.kind == .openCode)
+        let claudeCodeWebSearch = config.kind == .claudeCode && Self.webSearchEnabled
+        let webAccess = [.codexAppServer, .openCode, .claudeCode].contains(config.kind)
             ? nil
             : resolveWebAccess(providerBaseURL: config.baseURL)
 
@@ -340,6 +341,8 @@ final class ChatStore: ObservableObject {
             stream = CodexAppServerClient.run(history: history, config: config, webSearch: codexWebSearch)
         case .openCode:
             stream = OpenCodeACPClient.run(history: history, config: config, webSearch: openCodeWebSearch)
+        case .claudeCode:
+            stream = ClaudeCodeClient.run(history: history, config: config, webSearch: claudeCodeWebSearch)
         case .openAICompatible:
             stream = OpenAIChatClient.run(history: history, config: config, webAccess: webAccess)
         }

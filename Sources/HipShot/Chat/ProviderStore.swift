@@ -9,6 +9,7 @@ enum ProviderKind: String, Codable {
     case chatGPT
     case codexAppServer
     case openCode
+    case claudeCode
 }
 
 /// A provider is an identity — base URL + display name. API keys live in the local
@@ -39,7 +40,7 @@ struct Provider: Identifiable, Codable, Equatable {
 
     /// Custom rows, plus presets that are opt-in from Add Provider (Codex, OpenAI).
     var isRemovable: Bool {
-        !isPreset || kind == .codexAppServer || kind == .openCode || baseURL == "https://api.openai.com/v1"
+        !isPreset || kind == .codexAppServer || kind == .openCode || kind == .claudeCode || baseURL == "https://api.openai.com/v1"
     }
 
     // Provider lists persisted before the ChatGPT kind existed have no `kind` field.
@@ -215,6 +216,9 @@ final class ProviderStore: ObservableObject {
     @Published var openCodeStatus: OpenCodeStatus = .unknown
     private var openCodeGeneration = 0
     private var openCodeRefreshTask: Task<Void, Never>?
+    @Published var claudeCodeStatus: ClaudeCodeStatus = .unknown
+    private var claudeCodeGeneration = 0
+    private var claudeCodeRefreshTask: Task<Void, Never>?
     /// Providers the switcher has already auto-fetched this launch, so landing on
     /// a provider whose server is down doesn't re-fire on every preview.
     private var autoFetched: Set<UUID> = []
@@ -432,6 +436,13 @@ final class ProviderStore: ObservableObject {
         Provider(id: UUID(), name: openCodeProviderName, baseURL: "", isPreset: true, defaultModel: "", kind: .openCode)
     }
 
+    static let claudeCodeProviderName = "Claude Code"
+
+    static func claudeCodePreset() -> Provider {
+        Provider(id: UUID(), name: claudeCodeProviderName, baseURL: "", isPreset: true,
+                 defaultModel: ClaudeCodeClient.defaultModel, kind: .claudeCode)
+    }
+
     static let openAIBaseURL = "https://api.openai.com/v1"
 
     /// The OpenAI API provider: opt-in from Settings > Add Provider > APIs, so
@@ -495,6 +506,16 @@ final class ProviderStore: ObservableObject {
             case .unknown, .checking:
                 // Same reasoning as the Codex case: status is per-process, so a
                 // persisted catalog stands in until the on-demand check runs.
+                return !(knownModels[provider.id] ?? []).isEmpty
+            case .missing, .notSignedIn, .failed:
+                return false
+            }
+        }
+        if provider.kind == .claudeCode {
+            switch claudeCodeStatus {
+            case .ready:
+                return true
+            case .unknown, .checking:
                 return !(knownModels[provider.id] ?? []).isEmpty
             case .missing, .notSignedIn, .failed:
                 return false
@@ -631,8 +652,8 @@ final class ProviderStore: ObservableObject {
             // Fixed catalogs, all gpt-5 family: vision yes; neither path has a
             // file-upload channel, so PDFs stay locally extracted.
             return AttachmentCapabilities(images: true, files: false)
-        case .openCode:
-            // The OpenCode adapter sends text only for now (no image parts).
+        case .openCode, .claudeCode:
+            // These adapters send text only for now (no image parts).
             return AttachmentCapabilities(images: false, files: false)
         case .openAICompatible:
             if provider.isPreset, provider.baseURL.contains("api.openai.com") {
@@ -953,6 +974,90 @@ final class ProviderStore: ObservableObject {
 
     var hasCodexAppServer: Bool { providers.contains { $0.kind == .codexAppServer } }
 
+    /// Adds the Claude Code provider (Settings > Add Provider). One only.
+    @discardableResult
+    func addClaudeCode() -> UUID {
+        if let existing = providers.first(where: { $0.kind == .claudeCode }) { return existing.id }
+        let provider = Self.claudeCodePreset()
+        providers.append(provider)
+        return provider.id
+    }
+
+    var hasClaudeCode: Bool { providers.contains { $0.kind == .claudeCode } }
+
+    /// Checks the installed Claude Code is present and signed in, and publishes
+    /// its fixed model aliases. Concurrent callers share one in-flight check.
+    func refreshClaudeCode(
+        inspection: @escaping @Sendable () async throws -> ClaudeCodeClient.Inspection = {
+            try await ClaudeCodeClient.inspect()
+        }
+    ) async {
+        guard providers.contains(where: { $0.kind == .claudeCode }) else { return }
+        if let inFlight = claudeCodeRefreshTask { await inFlight.value; return }
+        let task = Task { @MainActor [weak self] in
+            await self?.performClaudeCodeRefresh(inspection: inspection)
+            self?.claudeCodeRefreshTask = nil
+        }
+        claudeCodeRefreshTask = task
+        await task.value
+    }
+
+    /// Forget what was learned about the installed Claude Code (its path changed).
+    func invalidateClaudeCode() {
+        claudeCodeGeneration += 1
+        claudeCodeStatus = .unknown
+        guard let provider = providers.first(where: { $0.kind == .claudeCode }) else { return }
+        autoFetched.remove(provider.id)
+        fetchingProviders.remove(provider.id)
+        modelFetchErrors[provider.id] = nil
+    }
+
+    private func performClaudeCodeRefresh(
+        inspection: @escaping @Sendable () async throws -> ClaudeCodeClient.Inspection
+    ) async {
+        guard let provider = providers.first(where: { $0.kind == .claudeCode }) else { return }
+        let generation = claudeCodeGeneration
+        claudeCodeStatus = .checking
+        fetchingProviders.insert(provider.id)
+        let result: Result<ClaudeCodeClient.Inspection, ClaudeCodeClient.ClientError>
+        do {
+            result = .success(try await inspection())
+        } catch let error as ClaudeCodeClient.ClientError {
+            result = .failure(error)
+        } catch {
+            result = .failure(ClaudeCodeClient.ClientError(message: "Checking Claude Code failed: \(error.localizedDescription)"))
+        }
+        fetchingProviders.remove(provider.id)
+        guard generation == claudeCodeGeneration else { return }
+        switch result {
+        case .success(let inspection):
+            modelFetchErrors[provider.id] = nil
+            knownModels[provider.id] = inspection.models
+            // Every alias takes --effort; the default keeps subscription usage modest.
+            knownModelEfforts[provider.id] = Dictionary(uniqueKeysWithValues: inspection.models.map {
+                ($0, ClaudeCodeClient.efforts)
+            })
+            defaultModelEfforts[provider.id] = Dictionary(uniqueKeysWithValues: inspection.models.map {
+                ($0, ClaudeCodeClient.defaultEffort)
+            })
+            if let chosen = selectedModels[provider.id], !inspection.models.contains(chosen) {
+                selectedModels[provider.id] = nil
+            }
+            if let index = providers.firstIndex(where: { $0.id == provider.id }),
+               !inspection.models.contains(providers[index].defaultModel) {
+                providers[index].defaultModel = inspection.defaultModel
+            }
+            claudeCodeStatus = .ready(detail: inspection.detail)
+        case .failure(let error):
+            switch error.reason {
+            case .missing: claudeCodeStatus = .missing
+            case .notSignedIn: claudeCodeStatus = .notSignedIn
+            case .protocolFailure: claudeCodeStatus = .failed(error.message)
+            }
+            modelFetchErrors[provider.id] = error.message
+        }
+    }
+
     /// Adds a row preconfigured from a free-tier template — a normal custom
     /// provider (deletable, images-optimistic) that remembers its origin so
     /// Settings can badge it "Free" and link where the key comes from. Same
@@ -1059,6 +1164,12 @@ final class ProviderStore: ObservableObject {
             Task { await refreshOpenCode() }
             return
         }
+        if provider.kind == .claudeCode {
+            guard !autoFetched.contains(id), claudeCodeStatus != .checking else { return }
+            autoFetched.insert(id)
+            Task { await refreshClaudeCode() }
+            return
+        }
         guard (knownModels[id] ?? []).isEmpty, !autoFetched.contains(id), !isFetching(id) else { return }
         let hasKey = !key(for: id).isEmpty
         let isLocal = provider.baseURL.contains("localhost") || provider.baseURL.contains("127.0.0.1")
@@ -1085,6 +1196,10 @@ final class ProviderStore: ObservableObject {
         }
         if provider.kind == .openCode {
             await refreshOpenCode()
+            return
+        }
+        if provider.kind == .claudeCode {
+            await refreshClaudeCode()
             return
         }
         fetchingProviders.insert(id)
