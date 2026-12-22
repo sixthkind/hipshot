@@ -49,6 +49,18 @@ enum AppDefaults {
     static var terminalEnabled: Bool {
         UserDefaults.standard.object(forKey: terminalEnabledKey) as? Bool ?? terminalEnabledDefault
     }
+
+    /// Settings › General › Panel: hide the panel when you switch desktops
+    /// (a swipe, ⌃←/⌃→, Mission Control). Off keeps it up across the switch.
+    /// A pinned panel always stays.
+    static let closeOnDesktopChangeKey = "closeOnDesktopChange"
+    static let closeOnDesktopChangeDefault = true
+
+    static var closeOnDesktopChange: Bool {
+        UserDefaults.standard.object(forKey: closeOnDesktopChangeKey) == nil
+            ? closeOnDesktopChangeDefault
+            : UserDefaults.standard.bool(forKey: closeOnDesktopChangeKey)
+    }
 }
 
 /// How long the panel must stay closed before the next open starts a new chat

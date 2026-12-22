@@ -54,6 +54,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     private let activity = NotchActivityIndicator()
     /// When the active desktop last changed.
     private var lastSpaceChange = Date.distantPast
+    /// When the panel last opened. A desktop change reported right after it
+    /// (showing its private Space, or opening onto another desktop's app)
+    /// isn't the user switching away, so it doesn't close the panel.
+    private var lastShownAt = Date.distantPast
     /// How long a focus loss waits for a desktop change that may be about to
     /// be reported (the two notifications arrive in no fixed order), and how
     /// far back one still counts as its cause.
@@ -213,9 +217,20 @@ final class PanelController: NSObject, NSWindowDelegate {
             .store(in: &cancellables)
 
         // A desktop change hands focus to another app; that is not the user
-        // clicking away (see focusLeft).
+        // clicking away (see focusLeft). With "Close when switching desktops"
+        // on (the default) it hides the panel instead, unless pinned — also
+        // when the panel was up but not focused, which no focus loss reports.
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.lastSpaceChange = Date() } }
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.lastSpaceChange = Date()
+                    if AppDefaults.closeOnDesktopChange, !self.state.pinned,
+                       Date().timeIntervalSince(self.lastShownAt) > Self.spaceChangeWindow {
+                        self.hide()
+                    }
+                }
+            }
             .store(in: &cancellables)
 
         // A reply starting or ending decides whether the extension shows.
@@ -476,6 +491,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        lastShownAt = Date()
         resetChatIfIdle()
         // Start from the normal frame; the expanded size, if chosen, is applied
         // below once the panel is laid out and before it is shown.
@@ -1531,7 +1547,8 @@ final class PanelController: NSObject, NSWindowDelegate {
             MainActor.assumeIsolated {
                 guard let self, !self.state.pinned else { return }
                 guard self.lastSpaceChange < lost.addingTimeInterval(-Self.spaceChangeWindow) else {
-                    onDesktopChange?()
+                    // Closing on a desktop change: the loss counts as leaving.
+                    if AppDefaults.closeOnDesktopChange { action() } else { onDesktopChange?() }
                     return
                 }
                 action()

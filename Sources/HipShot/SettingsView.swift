@@ -38,6 +38,7 @@ struct SettingsView: View {
     @AppStorage("searchEngine") private var searchEngine = SearchEngineChoice.duckduckgo.rawValue
     @AppStorage("webSearchEnabled") private var webEnabled = true
     @AppStorage(AppDefaults.terminalEnabledKey) private var terminalEnabled = AppDefaults.terminalEnabledDefault
+    @AppStorage(AppDefaults.closeOnDesktopChangeKey) private var closeOnDesktopChange = AppDefaults.closeOnDesktopChangeDefault
     @AppStorage("terminalQuickStartMode") private var terminalQuickStartMode = false
     @AppStorage("terminalNewTabInCurrentFolder") private var terminalNewTabInCurrentFolder = true
     @AppStorage("terminalShell") private var terminalShell = ""
@@ -182,10 +183,11 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 Toggle("Separate sizes for chat and terminal", isOn: $separateSizes)
+                Toggle("Close when switching desktops", isOn: $closeOnDesktopChange)
             } header: {
                 Text("Panel")
             } footer: {
-                Text("Notch: HipShot drops down from the top of the screen, from the notch on MacBooks, as a black panel. Takes effect the next time the panel opens. Default: Notch. Separate sizes: chat and terminal each remember whether the panel is expanded (⌘F), and switching between them grows or shrinks the panel to match. Off, one choice covers both.")
+                Text("Notch: HipShot drops down from the top of the screen, from the notch on MacBooks, as a black panel. Takes effect the next time the panel opens. Default: Notch. Separate sizes: chat and terminal each remember whether the panel is expanded (⌘F), and switching between them grows or shrinks the panel to match. Off, one choice covers both. Close when switching desktops: swiping to another desktop hides the panel (unless it's pinned). Off, it stays open across desktops.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
