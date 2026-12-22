@@ -270,8 +270,39 @@ final class PanelController: NSObject, NSWindowDelegate {
                 // Terminal mode only; in chat ⌘T is not ours.
                 guard terminalOn, self.state.mode == .terminal else { return false }
                 terminals.newSession()
+            case .openSelector:
+                if self.state.mode == .terminal, !terminalOn { return false }
+                // No focusBump: focus belongs to the popover that opens.
+                self.state.selectorRequest += 1
+                return true
+            case .closeTab:
+                // Terminal mode only; elsewhere the key falls to the menu's
+                // ⌘W (hide the panel / close Settings).
+                guard terminalOn, self.state.mode == .terminal, let active = terminals.active else { return false }
+                // Mode first when it is the last tab: an empty terminal mode
+                // would start a fresh shell for itself.
+                if terminals.isLastSession(active) { self.state.mode = .chat }
+                terminals.closeActive()
+            case .copyResponse:
+                // Something selected (composer, a reply, a bubble): ordinary Copy.
+                guard self.state.mode == .chat, !Self.hasSelectionToCopy(),
+                      self.chatStore.messages.contains(where: { $0.role == .assistant && !$0.text.isEmpty })
+                else { return false }
+                // No focusBump: copying leaves focus where it is.
+                self.state.copyResponseRequest += 1
+                return true
+            case .editPrompt, .retry:
+                // Same gate as the buttons (they ride the last row), and not
+                // mid-reply: the keys then fall through as if unbound.
+                guard self.state.mode == .chat, self.chatStore.canRerunLastTurn,
+                      !self.chatStore.isStreaming else { return false }
+                if shortcut == .retry {
+                    self.chatStore.retryLastTurn()
+                } else {
+                    self.state.editPromptRequest += 1
+                }
             case .nextProject:
-                // Terminal mode only; in chat the key is the pin button's.
+                // Terminal mode only.
                 guard terminalOn, self.state.mode == .terminal else { return false }
                 terminals.cycleProject(by: 1)
             case .toggleMode:
@@ -375,6 +406,18 @@ final class PanelController: NSObject, NSWindowDelegate {
     var isPinned: Bool { state.pinned }
 
     /// A user saying "go away", as opposed to the panel merely losing relevance.
+    /// Whether ⌘C has a selection to copy: asks the focused responder chain
+    /// whether its own Copy is enabled right now (an NSTextView enables it
+    /// only with a non-empty selection — the composer, a reply, a bubble).
+    static func hasSelectionToCopy() -> Bool {
+        let action = #selector(NSText.copy(_:))
+        guard let target = NSApp.target(forAction: action) as AnyObject? else { return false }
+        let probe = NSMenuItem(title: "Copy", action: action, keyEquivalent: "")
+        if let validator = target as? NSMenuItemValidation { return validator.validateMenuItem(probe) }
+        if let validator = target as? NSUserInterfaceValidations { return validator.validateUserInterfaceItem(probe) }
+        return true // copies without saying when: leave ⌘C to it
+    }
+
     func dismiss() {
         onUserDismiss?()
         hide()

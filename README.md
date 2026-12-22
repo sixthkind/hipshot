@@ -23,7 +23,7 @@ Sometimes you want your coding harness rather than a chat, so there's a terminal
 
 <p align="center"><img src="Resources/screenshot2.png" width="720" alt="HipShot panel over a desktop"></p>
 
-Tabs are grouped into **projects**: the selector at the top left (where the model picker sits in chat) switches between groups of tabs or starts a new one (**⌘N**), and **⌘P** cycles through them. Each project is named after its first tab's folder until you rename it with the pencil in the selector (clear the name to go back to the folder).
+Tabs are grouped into **projects**: the selector at the top left (where the model picker sits in chat) switches between groups of tabs or starts a new one (**⌘N**), and **⌘B** cycles through them. Each project is named after its first tab's folder until you rename it with the pencil in the selector (clear the name to go back to the folder).
 
 There's status indicator in your notch, so you can monitor your little bots, and know when they need some attention.
 
@@ -109,25 +109,52 @@ Secrets are a plain JSON file, not the Keychain: builds from source are ad-hoc s
 
 ## Keyboard shortcuts
 
-Defaults are below; all of them except Esc, ⌘W, ⌘, and the text-entry keys can be changed in Settings › Shortcuts. The in-panel ones only apply while the panel is focused — only the global hotkey works system-wide.
+Defaults are below, grouped as in Settings › Shortcuts, where all of them except Esc, ⌘, and the text-entry keys can be changed. Apart from the system-wide hotkey, they only apply while the panel is focused.
+
+**System-wide**
 
 | | |
 | --- | --- |
-| ⌥Space | show / hide the panel (global) |
-| Esc | hide the panel |
+| ⌥Space | show / hide the panel, from any app |
+
+**Global** (chat and terminal mode)
+
+| | |
+| --- | --- |
 | ⌘N | new chat (new project in terminal mode) |
-| ⌘Y | history popover (↑/↓ select, ↩ open, ⌘⌫ delete) |
+| ⌘M | model selector, or the project selector in terminal mode (↑/↓ move, ←/→ switch between provider, model and effort columns, ↩ pick) |
+| ⌘P | pin the panel on top |
 | ⌘F | expand the panel to a large part of the screen, and back (a bigger window, not macOS full screen; the choice is remembered until you turn it off) |
-| ⇧⌘F | find in chat (⌘G / ⇧⌘G or ↑/↓ to step, Esc to close) |
-| ⌘E | large draft editor |
-| ⌘↩ | send |
-| ⌘P | pin the panel open; in terminal mode, next project |
-| ⇧⌘T | switch between chat and terminal (when enabled) |
-| ⌘T / ⌘W | new / close terminal tab (in terminal mode) |
-| ⌘[ / ⌘] (or ⌥⌘← / ⌥⌘→) | previous / next terminal tab, or in chat back / forward through your conversation history |
+| Esc | hide the panel |
 | ⌘, | Settings |
+
+**Navigation**
+
+| | |
+| --- | --- |
+| ⇧⌘T | switch between chat and terminal (when terminal mode is on) |
+| ⌘[ / ⌘] (or ⌥⌘← / ⌥⌘→) | in chat, one conversation older / newer (the chat's title shows briefly; ⌘] from the newest opens a new chat); in terminal mode, previous / next tab |
+
+**Chat**
+
+| | |
+| --- | --- |
+| ⌘Y | history popover (↑/↓ select, ↩ open, ⌘⌫ delete) |
+| ⌘↩ | send |
 | ↩ | newline |
 | ↑ / ↓ | recall prompts you've sent (empty composer only) |
+| ⌘D | large draft editor |
+| ⌘C | copy the latest response (when nothing is selected; with a selection it's the usual Copy) |
+| ⌘E | edit your last prompt (puts it back in the composer) |
+| ⌘R | retry the latest response |
+| ⇧⌘F | find in chat (⌘G / ⇧⌘G or ↑/↓ to step, Esc to close) |
+
+**Terminal**
+
+| | |
+| --- | --- |
+| ⌘T / ⌘W | new / close tab |
+| ⌘B | change projects (cycles through them) |
 
 ## Development
 
@@ -171,7 +198,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Status
 
-Version 0.2.3 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
+Version 0.2.4 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
 
 ---
 

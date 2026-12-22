@@ -189,7 +189,7 @@ struct ComposerTextView: NSViewRepresentable {
             textView.string = text
             coordinator.remeasure()
         }
-        // Mode flip (⌘E morph): the same NSTextView is reused, so collapsing
+        // Mode flip (⌘D morph): the same NSTextView is reused, so collapsing
         // back to the capsule needs a fresh clamped measurement and the caret
         // scrolled back into view — drafts longer than 8 lines return to the
         // capsule's internal scroll.
@@ -301,7 +301,7 @@ struct ComposerTextView: NSViewRepresentable {
 
 /// The input area: capsule field (grows to 8 lines, then scrolls), slash-command
 /// popup, attachment chips, hint row — or, in editor mode, a full-height draft
-/// editor (⌘E, Esc closes, ⌘↩ sends). Owns all transient typing state so
+/// editor (⌘D, Esc closes, ⌘↩ sends). Owns all transient typing state so
 /// keystrokes invalidate only this subtree.
 struct ComposerView: View {
     @ObservedObject var model: ComposerModel
@@ -387,7 +387,7 @@ struct ComposerView: View {
 
     // MARK: - The morphing surface (capsule ⇄ editor)
 
-    /// The input capsule and the ⌘E editor are the same glass card: same fill and
+    /// The input capsule and the ⌘D editor are the same glass card: same fill and
     /// hairline, corner radius 21.5 (capsule) ⇄ 18 (editor). The text view sits at
     /// a stable structural position in both modes, so AppKit keeps one NSTextView —
     /// first responder, caret and undo stack survive the morph.
@@ -399,7 +399,10 @@ struct ComposerView: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("⌘E")
+                    // The editor's own binding (⌘D by default), so a
+                    // re-recorded key shows here too; hidden when cleared.
+                    Text(AppShortcut.editor.display)
+                        .opacity(AppShortcut.editor.display.isEmpty ? 0 : 1)
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 5)
@@ -597,7 +600,7 @@ struct ComposerView: View {
     /// ↑ walks back through prompts you have sent, shell-style. It only STARTS
     /// from an empty composer — ↑ in a draft you are writing has to keep meaning
     /// "move the caret up", or a multi-line draft becomes uneditable and a
-    /// half-typed one gets eaten. In the ⌘E editor it never applies: that mode
+    /// half-typed one gets eaten. In the ⌘D editor it never applies: that mode
     /// exists precisely for long, multi-line drafts.
     private func recallOlder() -> Bool {
         guard !editorMode else { return false }

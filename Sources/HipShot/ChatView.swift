@@ -35,6 +35,11 @@ struct ChatView: View {
     @State private var modelPillHovered = false
     @State private var projectPillHovered = false
     @State private var projectsShown = false
+    /// ⌘[ / ⌘]: the title of the chat just stepped to, shown briefly at the top.
+    @State private var stepTitle: String?
+    @State private var stepTitleTask: Task<Void, Never>?
+    /// ⌘C: the reply whose Copy button shows "Copied" for a moment.
+    @State private var copyFlashID: UUID?
     /// 7c switcher popover — the pill shows a pressed state while it's open.
     @State private var switcherShown = false
     @State private var actionPillHovered = false
@@ -102,6 +107,7 @@ struct ChatView: View {
         .overlay(alignment: .top) {
             if notchStyle { notchBand }
         }
+        .overlay(alignment: .top) { stepTitleBanner }
         .clipShape(PanelOutline(notch: notchStyle))
         .overlay {
             if !notchStyle {
@@ -137,6 +143,20 @@ struct ChatView: View {
         .background { PanelDropCatcher(targeted: $dropTargeted, model: composerModel) }
         // Esc belongs to the program in the terminal (it interrupts, closes
         // dialogs); only an empty terminal mode lets it close the panel.
+        // Split out: one more modifier in this chain is past what the type
+        // checker will solve in reasonable time.
+        .modifier(ChatKeyActions(
+            state: state, store: store,
+            onCopy: copyLatestResponse, onEditPrompt: editLastPrompt, onStepTitle: showStepTitle
+        ))
+        // ⌘M: the header's left selector for the current mode.
+        .onChange(of: state.selectorRequest) { _, _ in
+            if state.mode == .terminal {
+                projectsShown.toggle()
+            } else {
+                switcherShown.toggle()
+            }
+        }
         .onExitCommand { if !(state.mode == .terminal && terminals.active != nil && !terminals.showingPicker) { onClose() } }
         .onChange(of: state.mode) { _, _ in reportFit() }
         // While the history popover is key, ITS ⌘F wins (popovers get their own
@@ -237,7 +257,7 @@ struct ChatView: View {
 
     private var chatContent: some View {
         VStack(spacing: 0) {
-            // The ⌘E editor keeps the header pills visible (4d); only the
+            // The ⌘D editor keeps the header pills visible (4d); only the
             // transcript hides while it's open. Notch style: the pills live
             // in the band beside the notch instead.
             if store.messages.isEmpty || draftEditorShown {
@@ -314,7 +334,7 @@ struct ChatView: View {
     }
 
     /// Terminal projects: separate groups of tabs. Each is named after its
-    /// first tab's folder until renamed; ⌘P (the pin binding) cycles them.
+    /// first tab's folder until renamed; ⌘B cycles them.
     private func projectPill(compact: Bool) -> some View {
         Button {
             projectsShown.toggle()
@@ -336,7 +356,7 @@ struct ChatView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help("Switch terminal project\(AppShortcut.pin.display.isEmpty ? "" : " — \(AppShortcut.pin.display) cycles")")
+        .help("Switch terminal project\(AppShortcut.selector.hint)\(AppShortcut.nextProject.display.isEmpty ? "" : " — \(AppShortcut.nextProject.display) cycles")")
         .fixedSize()
         .modifier(OptionalPillBackground(enabled: !compact, hovered: projectPillHovered, pressed: projectsShown))
         .onHover { projectPillHovered = $0 }
@@ -375,8 +395,8 @@ struct ChatView: View {
         }
         .buttonStyle(.plain)
         .help(compact
-              ? "\(switcherLabel) — click to switch; applies to your next message"
-              : "Switch provider & model — applies to your next message")
+              ? "\(switcherLabel) — click to switch; applies to your next message\(AppShortcut.selector.hint)"
+              : "Switch provider & model — applies to your next message\(AppShortcut.selector.hint)")
         .fixedSize(horizontal: false, vertical: true)
         // The notch band's pills have no capsule backing: hover and the open
         // switcher read through the label brightening instead.
@@ -458,9 +478,7 @@ struct ChatView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(for: .pin)
-            // In terminal mode the pin key cycles projects instead.
-            .help((state.pinned ? "Unpin — hide when clicking away" : "Keep on top")
-                  + (state.mode == .terminal ? "" : AppShortcut.pin.hint))
+            .help((state.pinned ? "Unpin — hide when clicking away" : "Pin window on top") + AppShortcut.pin.hint)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: state.pinned)
         }
         .foregroundStyle(compact && actionPillHovered ? .primary : .secondary)
@@ -583,6 +601,7 @@ struct ChatView: View {
                                         )
                                     }
                                     : nil
+                            let flashing: Bool = id == copyFlashID
                             MessageRow(
                                 message: message,
                                 rerunnable: id == rerunID,
@@ -596,6 +615,7 @@ struct ChatView: View {
                                 waitingStatus: waiting,
                                 waitingReasoning: waitingReasoning,
                                 capabilityAction: capabilityAction,
+                                copyFlash: flashing,
                                 onFork: { store.fork(at: id) },
                                 onRetry: { store.retryLastTurn() },
                                 onEditPrompt: editLastPrompt,
@@ -729,6 +749,17 @@ struct ChatView: View {
     /// Pull the last question back into the composer to reword and send again.
     /// The transcript loses that turn immediately (Retry's twin), so the panel
     /// never shows a question the next send is about to replace.
+    /// ⌘C with nothing selected: the latest reply's Copy button, feedback included.
+    private func copyLatestResponse() {
+        guard let reply = store.messages.last(where: { $0.role == .assistant && !$0.text.isEmpty }) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(store.fullText(of: reply.id), forType: .string)
+        copyFlashID = reply.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            if copyFlashID == reply.id { copyFlashID = nil }
+        }
+    }
+
     private func editLastPrompt() {
         guard let taken = store.takeLastUserMessageForEditing() else { return }
         composerModel.pendingAttachments = taken.attachments
@@ -861,6 +892,74 @@ struct ChatView: View {
         .disabled(!enabled)
         .keyboardShortcut(for: item)
         .help((symbol == "chevron.up" ? "Previous match" : "Next match") + item.hint)
+    }
+
+    /// ⌘[ / ⌘]: the chat's title in a dark band that grows out of the top
+    /// edge — the black camera strip in the notch style, so it reads as the
+    /// menu bar continuing down; the header in the floating style. It sits
+    /// just below the header pills and never takes clicks.
+    @ViewBuilder
+    private var stepTitleBanner: some View {
+        if let title = stepTitle, state.mode == .chat {
+            let top = notchStyle ? state.notchInset : 52
+            VStack(spacing: 0) {
+                // The header stays uncovered: this overlay draws above the
+                // pills, so the band starts beneath them. In the notch style
+                // that strip is black already, so the two read as one.
+                Color.clear.frame(height: top)
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 6)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
+                    // Nothing else animating at that moment (the chat's own
+                    // reveal, a resize) may carry the text's position along.
+                    .animation(nil, value: title)
+                    .background(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(notchStyle ? 1 : 0.6), location: 0),
+                                .init(color: .black.opacity(notchStyle ? 0.85 : 0.45), location: 0.55),
+                                .init(color: .black.opacity(0), location: 1),
+                            ],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    )
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    /// Shows the banner, restarting the hold on every step so a quick run of
+    /// ⌘[ presses keeps it up and only the last title fades.
+    private func showStepTitle(_ title: String?) {
+        stepTitleTask?.cancel()
+        guard let title else {
+            // A new chat has no title: fade out whatever is still showing.
+            if stepTitle != nil {
+                withAnimation(.easeIn(duration: 0.2)) { stepTitle = nil }
+            }
+            return
+        }
+        if stepTitle == nil {
+            withAnimation(.easeOut(duration: 0.12)) { stepTitle = title }
+        } else {
+            // Already up: swap the text in place. Animating this change slid
+            // the centred title between the old and new widths (the wiggle).
+            var swap = Transaction()
+            swap.disablesAnimations = true
+            withTransaction(swap) { stepTitle = title }
+        }
+        stepTitleTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: reduceMotion ? 0.2 : 0.5)) { stepTitle = nil }
+        }
     }
 
     /// Transcript scrolls under the pills; the top 44pt fades out beneath them.
@@ -1014,7 +1113,10 @@ private struct MessageRow: View, Equatable {
         var files: Bool
     }
     var capabilityAction: CapabilityAction?
+    /// ⌘C copied this reply: its Copy button shows "Copied", as if clicked.
+    var copyFlash = false
     /// Ignored by ==: it captures only stable references (store + message id).
+    /// Right-click menu only (no button).
     var onFork: () -> Void = {}
     /// Likewise ignored by ==.
     var onRetry: () -> Void = {}
@@ -1040,6 +1142,7 @@ private struct MessageRow: View, Equatable {
     static func == (lhs: MessageRow, rhs: MessageRow) -> Bool {
         lhs.message == rhs.message
             && lhs.rerunnable == rhs.rerunnable
+            && lhs.copyFlash == rhs.copyFlash
             && lhs.showCaret == rhs.showCaret
             && lhs.find == rhs.find
             && lhs.reveal == rhs.reveal
@@ -1121,17 +1224,12 @@ private struct MessageRow: View, Equatable {
                                 copied = true
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
                             } label: {
-                                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                                let shown = copied || copyFlash
+                                Label(shown ? "Copied" : "Copy", systemImage: shown ? "checkmark" : "doc.on.doc")
                                     .padding(.vertical, 2)
                                     .contentShape(Rectangle())
                             }
-                            .help("Copy the whole response")
-                            Button(action: onFork) {
-                                Label("Fork", systemImage: "arrow.triangle.branch")
-                                    .padding(.vertical, 2)
-                                    .contentShape(Rectangle())
-                            }
-                            .help("Start a new conversation from this point")
+                            .help("Copy the whole response" + (rerunnable ? AppShortcut.copyResponse.hint : ""))
                             if rerunnable {
                                 rerunButtons
                             }
@@ -1209,7 +1307,7 @@ private struct MessageRow: View, Equatable {
 
     /// The rerun actions as their own row, for the branches that have no action
     /// cluster to join (the assistant row folds `rerunButtons` into its existing
-    /// Copy/Fork HStack instead, which is where this styling comes from).
+    /// Copy HStack instead, which is where this styling comes from).
     private func rerunRow(leadingPadding: CGFloat = 0) -> some View {
         HStack(spacing: 12) { rerunButtons }
             .buttonStyle(.plain)
@@ -1228,13 +1326,13 @@ private struct MessageRow: View, Equatable {
                 .padding(.vertical, 2)
                 .contentShape(Rectangle())
         }
-        .help("Ask again — switch the model in the pill first to retry with a different one")
+        .help("Ask again — switch the model in the pill first to retry with a different one" + AppShortcut.retry.hint)
         Button(action: onEditPrompt) {
             Label("Edit prompt", systemImage: "pencil")
                 .padding(.vertical, 2)
                 .contentShape(Rectangle())
         }
-        .help("Put your last message back in the composer to edit and resend")
+        .help("Put your last message back in the composer to edit and resend" + AppShortcut.editPrompt.hint)
     }
 }
 
@@ -1518,5 +1616,26 @@ struct ExactProposalLayout: Layout {
         for subview in subviews {
             subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
         }
+    }
+}
+
+
+/// ChatView's reactions to the panel's chat key commands: ⌘C / ⌘E on the
+/// latest reply, and the ⌘[ / ⌘] title banner.
+private struct ChatKeyActions: ViewModifier {
+    @ObservedObject var state: PanelState
+    @ObservedObject var store: ChatStore
+    let onCopy: () -> Void
+    let onEditPrompt: () -> Void
+    let onStepTitle: (String?) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: state.copyResponseRequest) { _, _ in onCopy() }
+            .onChange(of: state.editPromptRequest) { _, _ in onEditPrompt() }
+            .onChange(of: store.stepAnnouncement) { _, announcement in
+                guard let announcement else { return }
+                onStepTitle(announcement.title)
+            }
     }
 }

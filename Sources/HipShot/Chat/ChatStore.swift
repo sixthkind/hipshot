@@ -40,7 +40,25 @@ final class ChatStore: ObservableObject {
     /// copy is committed to `ChatMessage.reasoning` separately.
     @Published private(set) var pendingReasoning: String?
     @Published private(set) var recent: [ConversationMeta] = []
-    private(set) var conversationID = UUID()
+    private(set) var conversationID = UUID() {
+        // A new identity (new chat, fork, deletion) has nothing on disk yet.
+        didSet { savedMessages = [] }
+    }
+    /// The messages as last written to disk, or as loaded. `persist()` skips
+    /// an unchanged conversation: re-saving would re-date it and move it to
+    /// the top of history just for having been looked at, which is what made
+    /// ⌘[ / ⌘] (ordered by `updatedAt`) jump around.
+    private var savedMessages: [ChatMessage] = []
+
+    /// One ⌘[ / ⌘] step landing on a chat: ChatView shows its title briefly.
+    /// A fresh `id` per step, so stepping onto the same title twice still shows.
+    /// `nil` title: a new chat started (⌘N or a step past the newest), which
+    /// shows no title and clears one still showing.
+    struct StepAnnouncement: Equatable {
+        let id = UUID()
+        let title: String?
+    }
+    @Published private(set) var stepAnnouncement: StepAnnouncement?
 
     /// Cross-chat search corpus, built once and reused until the stored set
     /// changes. It lives here rather than in the history popover because this is
@@ -164,6 +182,9 @@ final class ChatStore: ObservableObject {
             forkMessageID = loaded.conversation.forkMessageID
             sharedPrefixCount = loaded.messages.count - loaded.conversation.messages.count
         }
+        // Just opened: it matches disk (a missing-parent notice counts as part
+        // of what was loaded), so leaving it unchanged won't re-save it.
+        savedMessages = messages
     }
 
     static var webSearchEnabled: Bool {
@@ -873,13 +894,18 @@ final class ChatStore: ObservableObject {
         forkParentID = nil
         forkMessageID = nil
         sharedPrefixCount = 0
+        // A new chat has no title: fade out a ⌘[ / ⌘] title still showing
+        // (⌘N, or stepping forward past the newest chat).
+        stepAnnouncement = StepAnnouncement(title: nil)
     }
 
     /// ⌥⌘← / ⌥⌘→ (and ⌘[ / ⌘]): step through the saved conversations, newest
-    /// first. `+1` is the next OLDER one, `-1` a newer one; the ends do nothing. Ordered by
+    /// first. `+1` is the next OLDER one, `-1` a newer one. Ordered by
     /// `updatedAt`, not by `recent`'s array order: leaving a conversation
     /// re-inserts it at the front of `recent`, which would shuffle the order
-    /// under the user mid-walk. From a new, unsaved chat `+1` (going back in time) opens the newest.
+    /// under the user mid-walk. From a new, unsaved chat `+1` (going back in
+    /// time) opens the newest; forward from the newest opens a new chat, so
+    /// the walk runs oldest → newest → new. The oldest and a new chat are the ends.
     func stepConversation(_ delta: Int) {
         let ordered = recent.sorted { $0.updatedAt > $1.updatedAt }
         let target: Int
@@ -888,8 +914,16 @@ final class ChatStore: ObservableObject {
         } else {
             target = delta > 0 ? 0 : -1
         }
+        if target == -1, ordered.contains(where: { $0.id == conversationID }) {
+            newChat() // also clears a step title still showing
+            return
+        }
         guard ordered.indices.contains(target) else { return }
         loadConversation(ordered[target].id)
+        // Only when it actually opened (a missing file leaves us where we were).
+        if conversationID == ordered[target].id {
+            stepAnnouncement = StepAnnouncement(title: ordered[target].title)
+        }
     }
 
     func loadConversation(_ id: UUID) {
@@ -908,7 +942,7 @@ final class ChatStore: ObservableObject {
     /// divergent tail) and refreshes its slot in the recent list. No-op for
     /// empty conversations (avoids junk files).
     private func persist() {
-        guard !messages.isEmpty else { return }
+        guard !messages.isEmpty, messages != savedMessages else { return }
         searchCorpus = nil // the stored set changed; rebuild on the next search
         let title = Self.title(for: messages)
         let conversation = Conversation(
@@ -920,6 +954,7 @@ final class ChatStore: ObservableObject {
             forkMessageID: forkMessageID
         )
         ConversationStore.save(conversation)
+        savedMessages = messages
         recent.removeAll { $0.id == conversationID }
         recent.insert(ConversationMeta(
             id: conversationID,

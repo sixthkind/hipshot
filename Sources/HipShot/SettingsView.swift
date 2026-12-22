@@ -1388,34 +1388,50 @@ struct SettingsView: View {
             Section {
                 KeyboardShortcuts.Recorder("Toggle HipShot:", name: .toggleHipShot)
             } header: {
-                Text("Global")
+                Text("System-wide")
             } footer: {
                 Text("Works from any app. If ⌥Space is taken by another app, unbind it there or record a different shortcut.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Section {
-                ForEach([AppShortcut.newChat, .history, .pin, .expand, .send, .editor]) { item in
+                ForEach([AppShortcut.newChat, .selector, .pin, .expand]) { item in
+                    ShortcutRecorder(item: item)
+                }
+            } header: {
+                Text("Global")
+            } footer: {
+                Text("These work in both chat and terminal mode.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                ForEach([AppShortcut.toggleTerminal, .previousTab, .nextTab]) { item in
+                    ShortcutRecorder(item: item)
+                }
+            } header: {
+                Text("Navigation")
+            } footer: {
+                Text("Previous / next step through terminal tabs in terminal mode, and your chat history in chat mode. ⌥⌘← and ⌥⌘→ always work too.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                ForEach([AppShortcut.history, .send, .editor, .copyResponse, .editPrompt, .retry,
+                         .find, .findNext, .findPrevious]) { item in
                     ShortcutRecorder(item: item)
                 }
             } header: {
                 Text("Chat")
             }
             Section {
-                ForEach([AppShortcut.find, .findNext, .findPrevious]) { item in
+                ForEach([AppShortcut.newTab, .closeTab, .nextProject]) { item in
                     ShortcutRecorder(item: item)
                 }
             } header: {
-                Text("Find")
-            }
-            Section {
-                ForEach([AppShortcut.toggleTerminal, .newTab, .previousTab, .nextTab]) { item in
-                    ShortcutRecorder(item: item)
-                }
-            } header: {
-                Text("Terminal & tabs")
+                Text("Terminal")
             } footer: {
-                Text("These work while the panel is focused. ⌥⌘← and ⌥⌘→ always step between tabs too. Clear a field to turn its shortcut off.")
+                Text("These work while the panel is focused. Clear a field to turn its shortcut off.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

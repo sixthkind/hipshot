@@ -214,6 +214,13 @@ struct ProviderSwitcher: View {
                     : .clear,
                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
             )
+            // The keyboard cursor, as on the model and effort rows.
+            .overlay {
+                if isPreviewed, column == .providers {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(accent.opacity(0.7), lineWidth: 1)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -356,22 +363,29 @@ struct ProviderSwitcher: View {
                 text: $modelQuery,
                 placeholder: "Filter models…",
                 focusBump: searchFocusBump,
+                // ↑/↓ move in whichever column the keyboard is on; ←/→ cross
+                // columns once the caret is at the text's edge (always, with
+                // an empty filter), else they move the caret.
                 onMoveUp: {
-                    column = .models
                     move(-1)
                     return true
                 },
                 onMoveDown: {
-                    column = .models
                     move(1)
                     return true
                 },
+                onMoveLeft: { atEdge in
+                    guard atEdge else { return false }
+                    stepColumn(-1)
+                    return true
+                },
+                onMoveRight: { atEdge in
+                    guard atEdge else { return false }
+                    stepColumn(1)
+                    return true
+                },
                 onReturn: { _ in
-                    if column == .models, models.indices.contains(modelIndex) {
-                        commitModel(models[modelIndex])
-                    } else {
-                        commitProvider(previewID)
-                    }
+                    commitHighlighted()
                     return true
                 },
                 onEscape: {
@@ -636,28 +650,9 @@ struct ProviderSwitcher: View {
                 switch key {
                 case .up: move(-1)
                 case .down: move(1)
-                case .left:
-                    switch column {
-                    case .providers: break
-                    case .models: column = .providers
-                    case .efforts: column = .models
-                    }
-                case .right:
-                    if column == .providers, !models.isEmpty {
-                        column = .models
-                        syncModelIndex()
-                    } else if column == .models, !efforts.isEmpty {
-                        column = .efforts
-                        syncEffortIndex()
-                    }
-                case .return:
-                    if column == .efforts, efforts.indices.contains(effortIndex) {
-                        commitEffort(efforts[effortIndex])
-                    } else if column == .models, models.indices.contains(modelIndex) {
-                        commitModel(models[modelIndex])
-                    } else {
-                        commitProvider(previewID)
-                    }
+                case .left: stepColumn(-1)
+                case .right: stepColumn(1)
+                case .return: commitHighlighted()
                 case .escape:
                     close()
                 }
@@ -666,6 +661,35 @@ struct ProviderSwitcher: View {
         )
         .frame(width: 1, height: 1)
         .opacity(0)
+    }
+
+    /// ← (-1) / → (+1) across provider → model → effort, skipping a column
+    /// that has nothing in it.
+    private func stepColumn(_ delta: Int) {
+        if delta < 0 {
+            switch column {
+            case .providers: break
+            case .models: column = .providers
+            case .efforts: column = .models
+            }
+        } else if column == .providers, !models.isEmpty {
+            column = .models
+            syncModelIndex()
+        } else if column == .models, !efforts.isEmpty {
+            column = .efforts
+            syncEffortIndex()
+        }
+    }
+
+    /// ↩: commits what the keyboard cursor is on in its column.
+    private func commitHighlighted() {
+        if column == .efforts, efforts.indices.contains(effortIndex) {
+            commitEffort(efforts[effortIndex])
+        } else if column == .models, models.indices.contains(modelIndex) {
+            commitModel(models[modelIndex])
+        } else {
+            commitProvider(previewID)
+        }
     }
 
     private func move(_ delta: Int) {
@@ -694,51 +718,5 @@ struct ProviderSwitcher: View {
         let remembered = store.rememberedEffort(previewID, model: previewModel)
         effortIndex = remembered.flatMap { efforts.firstIndex(of: $0) } ?? 0
         if efforts.isEmpty, column == .efforts { column = .models }
-    }
-}
-
-// MARK: - Key capture
-
-/// Fallback arrow/return/escape handler inside the switcher popover.
-///
-/// The models filter (KeyRoutingTextField) owns the keyboard from open — it
-/// routes ↑/↓/↩/⎋ itself, and ←/→ stay caret keys while it is focused. This
-/// view no longer claims first responder on appear (it used to race the
-/// filter for it); Tab can still land here, keeping ←/→ column browsing
-/// keyboard-reachable when the filter is not focused.
-private struct KeyCaptureView: NSViewRepresentable {
-    enum Key { case up, down, left, right, `return`, escape }
-
-    var onKey: (Key) -> Bool
-
-    func makeNSView(context: Context) -> NSView {
-        let view = CaptureView()
-        view.onKey = onKey
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        (view as? CaptureView)?.onKey = onKey
-    }
-
-    private final class CaptureView: NSView {
-        var onKey: ((Key) -> Bool)?
-
-        override var acceptsFirstResponder: Bool { true }
-
-        override func keyDown(with event: NSEvent) {
-            let key: Key?
-            switch event.keyCode {
-            case 126: key = .up
-            case 125: key = .down
-            case 123: key = .left
-            case 124: key = .right
-            case 36, 76: key = .return
-            case 53: key = .escape
-            default: key = nil
-            }
-            if let key, onKey?(key) == true { return }
-            super.keyDown(with: event)
-        }
     }
 }

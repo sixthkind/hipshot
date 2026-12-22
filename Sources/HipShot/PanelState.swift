@@ -29,6 +29,14 @@ final class PanelState: ObservableObject {
     /// this to move keyboard focus into the input field.
     @Published var focusBump = 0
 
+    /// Bumped by ⌘M: ChatView opens the header's left selector (models in
+    /// chat, projects in terminal mode).
+    @Published var selectorRequest = 0
+    /// ⌘C / ⌘E on the latest reply: ChatView runs them, since the copy
+    /// feedback and the composer they fill live there.
+    @Published var copyResponseRequest = 0
+    @Published var editPromptRequest = 0
+
     /// Notch style only: height of the empty strip at the panel's top (the
     /// camera housing / menu bar). 0 means the classic floating style.
     @Published var notchInset: CGFloat = 0

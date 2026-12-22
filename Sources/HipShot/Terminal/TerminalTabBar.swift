@@ -60,7 +60,7 @@ private struct TerminalTab: View {
             }
             .buttonStyle(.plain)
             .opacity(hovered ? 1 : 0.5)
-            .help("Close tab (⌘W)")
+            .help("Close tab" + AppShortcut.closeTab.hint)
         }
         .padding(.leading, 10)
         .padding(.trailing, 5)

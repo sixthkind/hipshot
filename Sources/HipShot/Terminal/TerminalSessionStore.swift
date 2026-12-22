@@ -1,7 +1,7 @@
 import AppKit
 
 /// One collection of terminal tabs. The header's project pill switches
-/// between them (⌘P cycles); the tab bar shows the active project's tabs.
+/// between them (⌘B cycles); the tab bar shows the active project's tabs.
 struct TerminalProject: Identifiable {
     let id = UUID()
     var sessions: [TerminalSession] = []
@@ -170,7 +170,7 @@ final class TerminalSessionStore: ObservableObject {
         showingPicker = activeProject?.sessions.isEmpty == true && usesQuickStart
     }
 
-    /// ⌘P: the next (delta 1) or previous project, wrapping around.
+    /// ⌘B: the next (delta 1) or previous project, wrapping around.
     func cycleProject(by delta: Int) {
         dropEmptyProjects()
         guard projects.count > 1, let index = activeProjectIndex else { return }

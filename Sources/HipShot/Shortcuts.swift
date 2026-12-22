@@ -12,7 +12,9 @@ extension KeyboardShortcuts.Name {
 /// so they are never registered with Carbon.
 enum AppShortcut: String, CaseIterable, Identifiable {
     case newChat, history, pin, editor, expand, find, findNext, findPrevious, send
-    case newTab, toggleTerminal, previousTab, nextTab
+    case newTab, closeTab, nextProject, toggleTerminal, previousTab, nextTab
+    case selector
+    case copyResponse, editPrompt, retry
 
     var id: String { rawValue }
 
@@ -22,7 +24,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .newChat: return .init(.n, modifiers: cmd)
         case .history: return .init(.y, modifiers: cmd)
         case .pin: return .init(.p, modifiers: cmd)
-        case .editor: return .init(.e, modifiers: cmd)
+        case .editor: return .init(.d, modifiers: cmd)
         case .expand: return .init(.f, modifiers: cmd)
         // ⌘F is the expand shortcut; Find is ⇧⌘F. A Find binding the user recorded themselves is kept.
         case .find: return .init(.f, modifiers: [.command, .shift])
@@ -30,9 +32,17 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .findPrevious: return .init(.g, modifiers: [.command, .shift])
         case .send: return .init(.return, modifiers: cmd)
         case .newTab: return .init(.t, modifiers: cmd)
+        case .closeTab: return .init(.w, modifiers: cmd)
+        case .nextProject: return .init(.b, modifiers: cmd)
         case .toggleTerminal: return .init(.t, modifiers: [.command, .shift])
         case .previousTab: return .init(.leftBracket, modifiers: cmd)
         case .nextTab: return .init(.rightBracket, modifiers: cmd)
+        case .selector: return .init(.m, modifiers: cmd)
+        // The latest reply's action buttons. ⌘C only copies the reply when
+        // nothing is selected; with a selection it is the ordinary Copy.
+        case .copyResponse: return .init(.c, modifiers: cmd)
+        case .editPrompt: return .init(.e, modifiers: cmd)
+        case .retry: return .init(.r, modifiers: cmd)
         }
     }
 
@@ -71,7 +81,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         switch self {
         case .newChat: "New chat / terminal project"
         case .history: "Recent chats"
-        case .pin: "Keep on top / next terminal project"
+        case .pin: "Pin window on top"
         case .editor: "Expand / close editor"
         case .expand: "Expand / shrink panel"
         case .find: "Find in chat"
@@ -79,9 +89,15 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .findPrevious: "Previous match"
         case .send: "Send message"
         case .newTab: "New terminal tab"
+        case .closeTab: "Close terminal tab"
+        case .nextProject: "Change projects"
         case .toggleTerminal: "Switch chat / terminal"
         case .previousTab: "Previous tab / chat"
         case .nextTab: "Next tab / chat"
+        case .selector: "Model / project selector"
+        case .copyResponse: "Copy last response (nothing selected)"
+        case .editPrompt: "Edit last prompt"
+        case .retry: "Retry last response"
         }
     }
 

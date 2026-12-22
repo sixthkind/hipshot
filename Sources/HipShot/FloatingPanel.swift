@@ -69,7 +69,7 @@ final class FloatingPanel: NSPanel {
     /// EXACT modifiers here rather than as SwiftUI shortcuts: SwiftUI fired
     /// ⇧⌘T's button for a plain ⌘T. Returns whether the shortcut was used.
     var onShortcut: ((PanelShortcut) -> Bool)?
-    enum PanelShortcut { case newTab, toggleMode, previous, next, toggleLarge, nextProject }
+    enum PanelShortcut { case newTab, toggleMode, previous, next, toggleLarge, nextProject, openSelector, closeTab, copyResponse, editPrompt, retry }
 
     static func shortcut(for event: NSEvent) -> PanelShortcut? {
         // Only the four real modifiers: arrow-key events also carry .function
@@ -80,12 +80,18 @@ final class FloatingPanel: NSPanel {
         // characters.
         if AppShortcut.expand.matches(event) { return .toggleLarge }
         if AppShortcut.newTab.matches(event) { return .newTab }
+        if AppShortcut.closeTab.matches(event) { return .closeTab }
         if AppShortcut.toggleTerminal.matches(event) { return .toggleMode }
         if AppShortcut.previousTab.matches(event) { return .previous }
         if AppShortcut.nextTab.matches(event) { return .next }
-        // The pin binding (⌘P) doubles as "next project" in terminal mode; the
-        // handler declines it in chat, where the pin button takes it.
-        if AppShortcut.pin.matches(event) { return .nextProject }
+        // Terminal mode only; the handler declines it in chat.
+        if AppShortcut.nextProject.matches(event) { return .nextProject }
+        if AppShortcut.selector.matches(event) { return .openSelector }
+        // Chat only; the handler declines them in terminal mode, where the
+        // keys belong to the shell (⌘C copies the terminal's selection).
+        if AppShortcut.copyResponse.matches(event) { return .copyResponse }
+        if AppShortcut.editPrompt.matches(event) { return .editPrompt }
+        if AppShortcut.retry.matches(event) { return .retry }
         // ⌥⌘← / ⌥⌘→ stay as fixed alternates for previous / next.
         if flags == [.command, .option] {
             if event.keyCode == 123 { return .previous } // ←

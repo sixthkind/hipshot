@@ -240,25 +240,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = mainMenu
     }
 
-    /// ⌘W: close the active terminal tab in terminal mode; else hide the panel (a user dismissal, so Settings goes with it) or close
+    /// ⌘W: hide the panel (a user dismissal, so Settings goes with it) or close
     /// whatever other closable window is key. Popover windows aren't closable
     /// and fall through to a no-op.
     @objc private func closeKeyWindow() {
         guard let key = NSApp.keyWindow else { return }
         if key is FloatingPanel {
-            // Terminal mode: ⌘W closes the tab, and the last one leaves terminal
-            // mode. The panel itself closes with the hotkey, as before.
-            let terminals = TerminalSessionStore.shared
-            if panelController.state.mode == .terminal, terminals.active != nil {
-                // Mode first when it is the last tab: an empty terminal mode
-                // would start a fresh shell for itself.
-                if let active = terminals.active, terminals.isLastSession(active) {
-                    panelController.state.mode = .chat
-                }
-                terminals.closeActive()
-                panelController.state.focusBump += 1
-                return
-            }
+            // Closing a terminal tab is the recordable "Close terminal tab"
+            // shortcut (⌘W by default), which the panel handles before this
+            // menu item sees the key — so reaching here means hide the panel.
             panelController.dismiss()
         } else if key.styleMask.contains(.closable) {
             key.performClose(nil)

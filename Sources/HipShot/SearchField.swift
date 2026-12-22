@@ -20,6 +20,10 @@ struct KeyRoutingTextField: NSViewRepresentable {
     var focusBump: Int = 0
     var onMoveUp: () -> Bool = { false }
     var onMoveDown: () -> Bool = { false }
+    /// ← / →, told whether the caret sits collapsed at the text's start (←) or
+    /// end (→) — always true for empty text. Return false to move the caret.
+    var onMoveLeft: (_ atEdge: Bool) -> Bool = { _ in false }
+    var onMoveRight: (_ atEdge: Bool) -> Bool = { _ in false }
     /// (shift held) -> handled. Return sends "next", ⇧Return "previous".
     var onReturn: (Bool) -> Bool = { _ in false }
     var onEscape: () -> Bool = { false }
@@ -81,6 +85,15 @@ struct KeyRoutingTextField: NSViewRepresentable {
                 return parent.onMoveUp()
             case #selector(NSResponder.moveDown(_:)):
                 return parent.onMoveDown()
+            case #selector(NSResponder.moveLeft(_:)):
+                if textView.hasMarkedText() { return false } // IME candidate keys
+                let range = textView.selectedRange()
+                return parent.onMoveLeft(range.length == 0 && range.location == 0)
+            case #selector(NSResponder.moveRight(_:)):
+                if textView.hasMarkedText() { return false }
+                let range = textView.selectedRange()
+                let end = (textView.string as NSString).length
+                return parent.onMoveRight(range.length == 0 && range.location == end)
             case #selector(NSResponder.insertNewline(_:)):
                 if textView.hasMarkedText() { return false } // IME confirm
                 return parent.onReturn(NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
