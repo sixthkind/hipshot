@@ -71,91 +71,15 @@ enum OpenCodeACPClient {
 
     /// May block for seconds (login-shell probe): call only from a dedicated queue.
     static func executableURL() -> URL? {
-        let defaultsPath = UserDefaults.standard.string(forKey: executablePathKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let environmentPath = ProcessInfo.processInfo.environment["HIPSHOT_OPENCODE_PATH"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let candidates = [
-            defaultsPath,
-            environmentPath,
-            "/opt/homebrew/bin/opencode",
-            "/usr/local/bin/opencode",
-            "\(home)/.opencode/bin/opencode",
-            "\(home)/.local/bin/opencode",
-            "\(home)/.npm-global/bin/opencode",
-            "\(home)/.bun/bin/opencode",
-            "\(home)/.volta/bin/opencode",
-        ].compactMap { $0 }.filter { !$0.isEmpty }
-        for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate) {
-            return URL(fileURLWithPath: candidate)
-        }
-        for directory in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":") {
-            let candidate = URL(fileURLWithPath: String(directory)).appending(path: "opencode")
-            if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
-        }
-        return loginShellURL()
-    }
-
-    /// Last resort for Finder-launched apps with a small PATH: ask the user's
-    /// login shell for its PATH (version managers set it up in rc files) and
-    /// search that. A marker line separates the answer from rc-file greetings.
-    private static func loginShellURL() -> URL? {
-        let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-        let marker = "HIPSHOT-OPENCODE-PATH:"
-        let script = URL(fileURLWithPath: shell).lastPathComponent == "fish"
-            ? "echo \(marker)(string join : $PATH)"
-            : "echo \(marker)$PATH"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: shell)
-        process.arguments = ["-l", "-i", "-c", script]
-        process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        let stdout = Pipe()
-        process.standardOutput = stdout
-        do { try process.run() } catch { return nil }
-
-        let collected = LockedData()
-        let done = DispatchSemaphore(value: 0)
-        stdout.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
-            if chunk.isEmpty { done.signal(); return }
-            if collected.append(chunk, until: marker) { done.signal() }
-        }
-        _ = done.wait(timeout: .now() + 10)
-        stdout.fileHandleForReading.readabilityHandler = nil
-        if process.isRunning { process.terminate() }
-
-        guard let path = collected.payload(after: marker) else { return nil }
-        return path.split(separator: ":")
-            .map { $0.trimmingCharacters(in: .whitespaces) + "/opencode" }
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
-            .map { URL(fileURLWithPath: $0) }
-    }
-
-    private final class LockedData: @unchecked Sendable {
-        private let lock = NSLock()
-        private var data = Data()
-        /// Returns true once a COMPLETE marker line (newline-terminated) is present.
-        func append(_ chunk: Data, until marker: String) -> Bool {
-            lock.lock(); defer { lock.unlock() }
-            data.append(chunk)
-            return completeLine(marker) != nil
-        }
-        func payload(after marker: String) -> String? {
-            lock.lock(); defer { lock.unlock() }
-            if let line = completeLine(marker) { return line }
-            let text = String(decoding: data, as: UTF8.self)
-            guard let range = text.range(of: marker, options: .backwards) else { return nil }
-            return String(text[range.upperBound...])
-        }
-        private func completeLine(_ marker: String) -> String? {
-            let text = String(decoding: data, as: UTF8.self)
-            guard let range = text.range(of: marker, options: .backwards) else { return nil }
-            let tail = text[range.upperBound...]
-            guard let newline = tail.firstIndex(of: "\n") else { return nil }
-            return String(tail[..<newline])
-        }
+        return ExecutableLocator.locate(
+            "opencode",
+            explicit: [
+                UserDefaults.standard.string(forKey: executablePathKey),
+                ProcessInfo.processInfo.environment["HIPSHOT_OPENCODE_PATH"],
+            ],
+            candidates: ["\(home)/.opencode/bin/opencode"] + ExecutableLocator.commonCandidates("opencode")
+        )
     }
 
     // MARK: - Inspect (status + model list)

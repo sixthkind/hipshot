@@ -248,15 +248,14 @@ final class ChatStore: ObservableObject {
             return
         }
         switch config.kind {
-        case .chatGPT:
-            if !ChatGPTAuth.isSignedIn {
-                messages.append(ChatMessage(
-                    role: .error,
-                    text: "Not signed in to ChatGPT. Right-click the menu bar icon → Settings… → Providers → Sign in with ChatGPT."
-                ))
-                persist()
-                return
-            }
+        case .legacyChatGPT:
+            // Migration drops these rows; this only guards a stale config.
+            messages.append(ChatMessage(
+                role: .error,
+                text: "The direct ChatGPT sign-in was removed. Add Codex (installed CLI) in Settings → Providers to use your ChatGPT plan."
+            ))
+            persist()
+            return
         case .codexAppServer:
             // No pre-flight here on purpose. CodexAppServerClient resolves the
             // executable itself and reports a missing install / missing
@@ -265,7 +264,7 @@ final class ChatStore: ObservableObject {
             // duplicates its message (they had already drifted) and puts its
             // filesystem probing on the main thread in the send path.
             break
-        case .openCode:
+        case .openCode, .claudeCode:
             // Like Codex: the client resolves the binary and reports a missing
             // install or login as an error event.
             break
@@ -287,7 +286,8 @@ final class ChatStore: ObservableObject {
         // instead switches Codex's NATIVE web_search on at launch.
         let codexWebSearch = config.kind == .codexAppServer && Self.webSearchEnabled
         let openCodeWebSearch = config.kind == .openCode && Self.webSearchEnabled
-        let webAccess = (config.kind == .codexAppServer || config.kind == .openCode)
+        let claudeCodeWebSearch = config.kind == .claudeCode && Self.webSearchEnabled
+        let webAccess = [.codexAppServer, .openCode, .claudeCode].contains(config.kind)
             ? nil
             : resolveWebAccess(providerBaseURL: config.baseURL)
 
@@ -331,15 +331,15 @@ final class ChatStore: ObservableObject {
         // Same event stream either way — only the wire protocol differs.
         let stream: AsyncStream<ChatStreamEvent>
         switch config.kind {
-        case .chatGPT:
-            stream = CodexResponsesClient.run(
-                history: history, config: config, webAccess: webAccess,
-                sessionID: conversationID.uuidString.lowercased()
-            )
+        case .legacyChatGPT:
+            // Unreachable: the pre-flight above returns for this kind.
+            stream = AsyncStream { $0.finish() }
         case .codexAppServer:
             stream = CodexAppServerClient.run(history: history, config: config, webSearch: codexWebSearch)
         case .openCode:
             stream = OpenCodeACPClient.run(history: history, config: config, webSearch: openCodeWebSearch)
+        case .claudeCode:
+            stream = ClaudeCodeClient.run(history: history, config: config, webSearch: claudeCodeWebSearch)
         case .openAICompatible:
             stream = OpenAIChatClient.run(history: history, config: config, webAccess: webAccess)
         }

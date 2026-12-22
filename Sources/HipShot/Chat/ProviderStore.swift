@@ -1,20 +1,24 @@
 import Foundation
 
 /// How HipShot talks to a provider. Almost everything is OpenAI-compatible chat
-/// completions with an API key. The two subscription paths are intentionally
-/// distinct: `.chatGPT` is HipShot's unofficial direct OAuth/backend adapter;
-/// `.codexAppServer` delegates to the user's locally installed Codex.
+/// completions with an API key. The subscription kinds (`.codexAppServer`,
+/// `.openCode`, `.claudeCode`) only ever drive the user's own installed,
+/// signed-in CLI: HipShot never handles a subscription credential itself.
 enum ProviderKind: String, Codable {
     case openAICompatible
-    case chatGPT
+    /// Removed direct ChatGPT-OAuth route. Still decodable (raw value
+    /// unchanged) solely so `ProviderStore.init` can recognise and drop rows
+    /// saved by older builds; nothing creates or sends through it.
+    case legacyChatGPT = "chatGPT"
     case codexAppServer
     case openCode
+    case claudeCode
 }
 
 /// A provider is an identity — base URL + display name. API keys live in the local
 /// secrets file keyed by provider id. The wire protocol is OpenAI-compatible chat
-/// completions for `.openAICompatible`; the subscription kinds use either the
-/// direct Codex Responses adapter or the user's local Codex app-server.
+/// completions for `.openAICompatible`; the subscription kinds talk to the
+/// user's locally installed Codex, OpenCode or Claude Code.
 struct Provider: Identifiable, Codable, Equatable {
     var id: UUID
     var name: String
@@ -39,7 +43,7 @@ struct Provider: Identifiable, Codable, Equatable {
 
     /// Custom rows, plus presets that are opt-in from Add Provider (Codex, OpenAI).
     var isRemovable: Bool {
-        !isPreset || kind == .codexAppServer || kind == .openCode || baseURL == "https://api.openai.com/v1"
+        !isPreset || kind == .codexAppServer || kind == .openCode || kind == .claudeCode || baseURL == "https://api.openai.com/v1"
     }
 
     // Provider lists persisted before the ChatGPT kind existed have no `kind` field.
@@ -215,6 +219,9 @@ final class ProviderStore: ObservableObject {
     @Published var openCodeStatus: OpenCodeStatus = .unknown
     private var openCodeGeneration = 0
     private var openCodeRefreshTask: Task<Void, Never>?
+    @Published var claudeCodeStatus: ClaudeCodeStatus = .unknown
+    private var claudeCodeGeneration = 0
+    private var claudeCodeRefreshTask: Task<Void, Never>?
     /// Providers the switcher has already auto-fetched this launch, so landing on
     /// a provider whose server is down doesn't re-fire on every preview.
     private var autoFetched: Set<UUID> = []
@@ -265,11 +272,9 @@ final class ProviderStore: ObservableObject {
         let d = UserDefaults.standard
         if stored == nil, let legacyKey = d.string(forKey: "providerAPIKey"), !legacyKey.isEmpty {
             let legacyBase = d.string(forKey: "providerBaseURL") ?? ""
-            // Skip empty baseURLs: the ChatGPT preset's "" would `hasPrefix`-match
+            // Skip empty baseURLs: a subscription preset's "" would `hasPrefix`-match
             // every legacy base URL and swallow the migrated key under a provider
-            // that has no key field to recover it from.
-            // Same reason for the fallback: the first preset IS the ChatGPT one now,
-            // and it has no key field to recover a misfiled key from.
+            // that has no key field to recover it from. Same for the fallback.
             let target = providers.first { !legacyBase.isEmpty && !$0.baseURL.isEmpty && legacyBase.hasPrefix($0.baseURL) }
                 ?? providers.first { !$0.baseURL.isEmpty }
                 ?? providers[0]
@@ -285,8 +290,7 @@ final class ProviderStore: ObservableObject {
 
         var migrated = providers
         // Retired presets: drop the untouched ones, keep anything set up (see
-        // `retiredPresetNames`). Runs before the ChatGPT healing below so a list
-        // that ends up empty still gets that preset inserted.
+        // `retiredPresetNames`). A list that ends up empty is reseeded below.
         let knownModels = Self.loadJSON([UUID: [String]].self, key: Keys.knownModels) ?? [:]
         migrated.removeAll { provider in
             guard provider.isPreset, Self.retiredPresetNames.contains(provider.name) else { return false }
@@ -295,54 +299,38 @@ final class ProviderStore: ObservableObject {
                 || selectedModels[provider.id] != nil
             return !configured && provider.id != selectedID
         }
-        // The direct ChatGPT-subscription route is dormant (see
-        // `directChatGPTEnabled`): lists saved by older builds still carry its
-        // preset, so drop it — its tokens live in SecretStore, untouched, and
-        // re-enabling the flag restores the preset below.
-        if !Self.directChatGPTEnabled {
-            migrated.removeAll { $0.kind == .chatGPT || ($0.isPreset && Self.chatGPTProviderNames.contains($0.name)) }
-        } else if !migrated.contains(where: { $0.kind == .chatGPT }) {
-            // Provider lists saved before the ChatGPT preset existed: add it once.
-            if let index = migrated.firstIndex(where: { $0.isPreset && Self.chatGPTProviderNames.contains($0.name) }) {
-                // A round-trip through an older build strips the `kind` field; heal
-                // that entry in place instead of inserting a second, undeletable one.
-                // Require isPreset so a user's custom provider that merely happens to
-                // share the name isn't erased and switched to ChatGPT OAuth.
-                migrated[index].kind = .chatGPT
-                migrated[index].baseURL = ""
-                migrated[index].defaultModel = ChatGPTAuth.defaultModel
-            } else {
-                migrated.insert(Self.chatGPTPreset(), at: min(1, migrated.count))
-            }
+        // The direct ChatGPT-OAuth route was removed: HipShot no longer holds
+        // subscription credentials of its own. Drop rows older builds saved
+        // (by kind, or by preset name for a list an even older build stripped
+        // the kind from), and erase the OAuth tokens they left in SecretStore.
+        migrated.removeAll { $0.kind == .legacyChatGPT || ($0.isPreset && Self.legacyChatGPTProviderNames.contains($0.name)) }
+        if SecretStore.get(account: Self.legacyChatGPTSecretsAccount) != nil {
+            SecretStore.delete(account: Self.legacyChatGPTSecretsAccount)
         }
         // The Codex app-server provider is opt-in now (Settings > Add Provider),
         // so it is no longer inserted here. An existing entry only needs healing:
         // an older build doesn't know this `kind`, decodes it as .openAICompatible
         // and re-persists it that way.
         if !migrated.contains(where: { $0.kind == .codexAppServer }),
-           let index = migrated.firstIndex(where: { $0.isPreset && $0.name == Self.codexAppServerProviderName }) {
+           let index = migrated.firstIndex(where: {
+               $0.isPreset && ($0.name == Self.codexAppServerProviderName || $0.name == Self.previousCodexAppServerProviderName)
+           }) {
             migrated[index].kind = .codexAppServer
             migrated[index].baseURL = ""
         }
-        if migrated.isEmpty { migrated = Self.presets() }
-        if let id = selectedID, !migrated.contains(where: { $0.id == id }) { selectedID = nil }
-        // Keep the direct route's risk label current without replacing its id —
-        // and with it the selection, model list and secrets. Also heal the
-        // default/selected model: old builds persisted a catalog entry the
-        // backend now rejects, which would 400 every send on that provider.
-        for index in migrated.indices
-        where migrated[index].isPreset && migrated[index].kind == .chatGPT {
-            if migrated[index].name != Self.chatGPTProviderName {
-                migrated[index].name = Self.chatGPTProviderName
-            }
-            if !ChatGPTAuth.modelCatalog.contains(migrated[index].defaultModel) {
-                migrated[index].defaultModel = ChatGPTAuth.defaultModel
-            }
-            if let chosen = selectedModels[migrated[index].id],
-               ChatGPTAuth.retiredModels.contains(chosen) {
-                selectedModels[migrated[index].id] = nil
+        // Keep the CLI presets' display names current (they now say "installed
+        // CLI"). Renaming in place keeps the id — and with it the selection,
+        // model list and status.
+        for index in migrated.indices where migrated[index].isPreset {
+            switch migrated[index].kind {
+            case .codexAppServer: migrated[index].name = Self.codexAppServerProviderName
+            case .openCode: migrated[index].name = Self.openCodeProviderName
+            case .claudeCode: migrated[index].name = Self.claudeCodeProviderName
+            case .openAICompatible, .legacyChatGPT: break
             }
         }
+        if migrated.isEmpty { migrated = Self.presets() }
+        if let id = selectedID, !migrated.contains(where: { $0.id == id }) { selectedID = nil }
 
         self.providers = migrated
         self.selectedID = selectedID ?? migrated[0].id
@@ -355,10 +343,10 @@ final class ProviderStore: ObservableObject {
         self.capabilityExceptions = Self.loadJSON([UUID: [String: CapabilityException]].self, key: Keys.capabilityExceptions) ?? [:]
         self.pdfPassThrough = Self.loadJSON([UUID: Bool].self, key: Keys.pdfPassThrough) ?? [:]
         // Fresh install (no stored selection): don't pretend the first preset is
-        // usable — `migrated[0]` is the ChatGPT-subscription preset, which nobody
-        // has signed into yet, and the pill would confidently name a provider
-        // that cannot send. Prefer whatever IS configured (a reinstall's secrets
-        // file, a persisted Codex catalog, a local server with a chosen model).
+        // usable — `migrated[0]` is a preset nobody has set up yet, and the pill
+        // would confidently name a provider that cannot send. Prefer whatever
+        // IS configured (a reinstall's secrets file, a persisted Codex catalog,
+        // a local server with a chosen model).
         // The positional fallback above stays only so `selectedID` remains
         // non-optional; ChatView renders that state as "Set up a provider".
         if selectedID == nil, let configured = migrated.first(where: { isConfigured($0) }) {
@@ -371,44 +359,26 @@ final class ProviderStore: ObservableObject {
         persistJSON(self.defaultModelEfforts, key: Keys.defaultModelEfforts)
         persistJSON(self.selectedModelEfforts, key: Keys.selectedModelEfforts)
 
-        // Fixed direct-subscription capabilities are authoritative even before
-        // the first post-upgrade sign-in/model refresh.
-        applyChatGPTCatalog()
-
-        // ChatGPT sign-in state is global (not @Published), so republish when it
-        // changes or the switcher's configuredProviders would go stale after
-        // sign-out. Observer lives for the app's lifetime alongside the store.
-        NotificationCenter.default.addObserver(
-            forName: .hipshotChatGPTAuthChanged, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.objectWillChange.send() }
-        }
-
         // Do not probe app-server here. ProviderStore is constructed by launch,
         // screenshots and headless harnesses; starting Codex before the user shows
         // interest both slows those paths and lets a late result mutate restored
         // UserDefaults. Settings and the switcher check it on demand.
     }
 
-    static let chatGPTProviderName = "OpenAI subscription (unofficial)"
-    /// Name shipped before 2026-07-21; still recognized when healing old lists.
-    static let legacyChatGPTProviderName = "OpenAI (ChatGPT)"
-    static let previousChatGPTProviderName = "OpenAI (subscription)"
-    static var chatGPTProviderNames: [String] {
-        [chatGPTProviderName, previousChatGPTProviderName, legacyChatGPTProviderName]
-    }
-    static let codexAppServerProviderName = "OpenAI (Codex app-server)"
+    /// Every preset name the removed direct ChatGPT route ever shipped under,
+    /// so migration can drop those rows even when an older build stripped `kind`.
+    static let legacyChatGPTProviderNames: Set<String> = [
+        "OpenAI subscription (unofficial)", "OpenAI (subscription)", "OpenAI (ChatGPT)",
+    ]
+    /// SecretStore account the removed route kept its OAuth tokens under.
+    static let legacyChatGPTSecretsAccount = "chatgpt-oauth"
 
-    static func chatGPTPreset() -> Provider {
-        Provider(
-            id: UUID(),
-            name: chatGPTProviderName,
-            baseURL: "",
-            isPreset: true,
-            defaultModel: ChatGPTAuth.defaultModel,
-            kind: .chatGPT
-        )
-    }
+    /// Display names say what HipShot runs — the user's own installed CLI — and
+    /// use the vendor names as plain description only, never as HipShot's brand.
+    static let codexAppServerProviderName = "Codex (installed CLI)"
+    /// Name shipped before the CLI-naming change; still recognised when healing
+    /// a list an older build stripped the `kind` from, then renamed.
+    static let previousCodexAppServerProviderName = "OpenAI (Codex app-server)"
 
     static func codexAppServerPreset() -> Provider {
         Provider(
@@ -421,15 +391,17 @@ final class ProviderStore: ObservableObject {
         )
     }
 
-    /// Master switch for the unofficial direct ChatGPT-subscription route
-    /// (`ChatGPTAuth`). Off: no preset, no Settings row, no switcher entry. The
-    /// auth/transport code stays compiled so it can be re-enabled later.
-    static let directChatGPTEnabled = false
-
-    static let openCodeProviderName = "OpenCode"
+    static let openCodeProviderName = "OpenCode (installed CLI)"
 
     static func openCodePreset() -> Provider {
         Provider(id: UUID(), name: openCodeProviderName, baseURL: "", isPreset: true, defaultModel: "", kind: .openCode)
+    }
+
+    static let claudeCodeProviderName = "Claude Code (installed CLI)"
+
+    static func claudeCodePreset() -> Provider {
+        Provider(id: UUID(), name: claudeCodeProviderName, baseURL: "", isPreset: true,
+                 defaultModel: ClaudeCodeClient.defaultModel, kind: .claudeCode)
     }
 
     static let openAIBaseURL = "https://api.openai.com/v1"
@@ -441,7 +413,7 @@ final class ProviderStore: ObservableObject {
     }
 
     static func presets() -> [Provider] {
-        (directChatGPTEnabled ? [chatGPTPreset()] : []) + [
+        [
             Provider(id: UUID(), name: "Ollama (local)", baseURL: "http://localhost:11434/v1", isPreset: true, defaultModel: ""),
             Provider(id: UUID(), name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", isPreset: true, defaultModel: "openrouter/auto"),
         ]
@@ -462,13 +434,13 @@ final class ProviderStore: ObservableObject {
 
     /// Is this provider set up enough to talk to? It has an API key, a fetched
     /// model list, or an explicitly chosen model (which covers keyless local
-    /// servers) — or, for the ChatGPT kind, a live sign-in.
+    /// servers) — or, for an installed-CLI kind, that CLI's live status.
     ///
     /// This is the single predicate behind BOTH the switcher's provider rail and
     /// the green dots in Settings › Providers (delta 5): a green row is exactly a
     /// row the switcher offers. Don't fork it.
     func isConfigured(_ provider: Provider) -> Bool {
-        if provider.kind == .chatGPT { return ChatGPTAuth.isSignedIn }
+        if provider.kind == .legacyChatGPT { return false }
         if provider.kind == .codexAppServer {
             switch codexAppServerStatus {
             case .ready:
@@ -500,6 +472,16 @@ final class ProviderStore: ObservableObject {
                 return false
             }
         }
+        if provider.kind == .claudeCode {
+            switch claudeCodeStatus {
+            case .ready:
+                return true
+            case .unknown, .checking:
+                return !(knownModels[provider.id] ?? []).isEmpty
+            case .missing, .notSignedIn, .failed:
+                return false
+            }
+        }
         return !(SecretStore.get(account: provider.id.uuidString) ?? "").isEmpty
             || !(knownModels[provider.id] ?? []).isEmpty
             || selectedModels[provider.id] != nil
@@ -519,10 +501,9 @@ final class ProviderStore: ObservableObject {
     /// selected, catalog-bearing provider to "Set up a provider…" mid-
     /// conversation tells a fully-configured user a lie. Setup evidence is the
     /// same persisted trio the base predicate uses — key, fetched catalog,
-    /// chosen model — plus the live sign-in for the ChatGPT kind (signing out
-    /// erases the evidence, which is exactly right for the pill too).
+    /// chosen model.
     func hasSetupEvidence(_ provider: Provider) -> Bool {
-        if provider.kind == .chatGPT { return ChatGPTAuth.isSignedIn }
+        if provider.kind == .legacyChatGPT { return false }
         return !(SecretStore.get(account: provider.id.uuidString) ?? "").isEmpty
             || !(knownModels[provider.id] ?? []).isEmpty
             || selectedModels[provider.id] != nil
@@ -627,12 +608,12 @@ final class ProviderStore: ObservableObject {
     /// and off for direct PDFs unless the endpoint's toggle says otherwise.
     nonisolated static func kindDefaultCapabilities(for provider: Provider, pdfPassThrough: Bool) -> AttachmentCapabilities {
         switch provider.kind {
-        case .chatGPT, .codexAppServer:
-            // Fixed catalogs, all gpt-5 family: vision yes; neither path has a
-            // file-upload channel, so PDFs stay locally extracted.
+        case .codexAppServer:
+            // GPT models: vision yes; no file-upload channel, so PDFs stay
+            // locally extracted.
             return AttachmentCapabilities(images: true, files: false)
-        case .openCode:
-            // The OpenCode adapter sends text only for now (no image parts).
+        case .openCode, .claudeCode, .legacyChatGPT:
+            // These adapters send text only for now (no image parts).
             return AttachmentCapabilities(images: false, files: false)
         case .openAICompatible:
             if provider.isPreset, provider.baseURL.contains("api.openai.com") {
@@ -688,21 +669,6 @@ final class ProviderStore: ObservableObject {
         if !model.isEmpty { selectedModels[id] = model }
         if let effort { setEffort(effort, for: id, model: model) }
         selectedID = id
-    }
-
-    /// Seeds the fixed ChatGPT catalog onto the ChatGPT provider specifically —
-    /// not `selectedProvider` — so a post-sign-in seed lands on the right provider
-    /// even if the Settings picker moved during the browser flow.
-    func applyChatGPTCatalog() {
-        guard let provider = providers.first(where: { $0.kind == .chatGPT }) else { return }
-        knownModels[provider.id] = ChatGPTAuth.modelCatalog
-        knownModelEfforts[provider.id] = Dictionary(uniqueKeysWithValues: ChatGPTAuth.modelCatalog.map {
-            ($0, ChatGPTAuth.supportedReasoningEfforts(for: $0))
-        })
-        defaultModelEfforts[provider.id] = Dictionary(uniqueKeysWithValues: ChatGPTAuth.modelCatalog.compactMap {
-            guard let value = ChatGPTAuth.defaultReasoningEffort(for: $0) else { return nil }
-            return ($0, value)
-        })
     }
 
     /// Ask the installed Codex process for both account state and its live model
@@ -953,6 +919,100 @@ final class ProviderStore: ObservableObject {
 
     var hasCodexAppServer: Bool { providers.contains { $0.kind == .codexAppServer } }
 
+    /// Adds the Claude Code provider (Settings > Add Provider). One only.
+    @discardableResult
+    func addClaudeCode() -> UUID {
+        if let existing = providers.first(where: { $0.kind == .claudeCode }) { return existing.id }
+        let provider = Self.claudeCodePreset()
+        providers.append(provider)
+        return provider.id
+    }
+
+    var hasClaudeCode: Bool { providers.contains { $0.kind == .claudeCode } }
+
+    /// Checks the installed Claude Code is present and signed in, and publishes
+    /// its models: the family aliases, or with "Prefer Latest Models" off every
+    /// version it offers. Concurrent callers share one in-flight check.
+    func refreshClaudeCode(
+        inspection: @escaping @Sendable () async throws -> ClaudeCodeClient.Inspection = {
+            try await ClaudeCodeClient.inspect()
+        }
+    ) async {
+        guard providers.contains(where: { $0.kind == .claudeCode }) else { return }
+        if let inFlight = claudeCodeRefreshTask { await inFlight.value; return }
+        let task = Task { @MainActor [weak self] in
+            await self?.performClaudeCodeRefresh(inspection: inspection)
+            self?.claudeCodeRefreshTask = nil
+        }
+        claudeCodeRefreshTask = task
+        await task.value
+    }
+
+    /// Re-lists models after "Prefer Latest Models" changes. A check already
+    /// running read the OLD setting, so it is invalidated (its result dropped)
+    /// and awaited, rather than joined as `refreshClaudeCode` would.
+    func reloadClaudeCodeModels() async {
+        invalidateClaudeCode()
+        if let inFlight = claudeCodeRefreshTask { await inFlight.value }
+        await refreshClaudeCode()
+    }
+
+    /// Forget what was learned about the installed Claude Code (its path changed).
+    func invalidateClaudeCode() {
+        claudeCodeGeneration += 1
+        claudeCodeStatus = .unknown
+        guard let provider = providers.first(where: { $0.kind == .claudeCode }) else { return }
+        autoFetched.remove(provider.id)
+        fetchingProviders.remove(provider.id)
+        modelFetchErrors[provider.id] = nil
+    }
+
+    private func performClaudeCodeRefresh(
+        inspection: @escaping @Sendable () async throws -> ClaudeCodeClient.Inspection
+    ) async {
+        guard let provider = providers.first(where: { $0.kind == .claudeCode }) else { return }
+        let generation = claudeCodeGeneration
+        claudeCodeStatus = .checking
+        fetchingProviders.insert(provider.id)
+        let result: Result<ClaudeCodeClient.Inspection, ClaudeCodeClient.ClientError>
+        do {
+            result = .success(try await inspection())
+        } catch let error as ClaudeCodeClient.ClientError {
+            result = .failure(error)
+        } catch {
+            result = .failure(ClaudeCodeClient.ClientError(message: "Checking Claude Code failed: \(error.localizedDescription)"))
+        }
+        fetchingProviders.remove(provider.id)
+        guard generation == claudeCodeGeneration else { return }
+        switch result {
+        case .success(let inspection):
+            modelFetchErrors[provider.id] = nil
+            knownModels[provider.id] = inspection.models
+            // Per-model effort levels as Claude Code reports them (an older
+            // model may take none). "medium" is the default wherever it is
+            // offered, which keeps subscription usage modest.
+            knownModelEfforts[provider.id] = inspection.efforts
+            defaultModelEfforts[provider.id] = inspection.efforts.compactMapValues {
+                $0.contains(ClaudeCodeClient.defaultEffort) ? ClaudeCodeClient.defaultEffort : nil
+            }
+            if let chosen = selectedModels[provider.id], !inspection.models.contains(chosen) {
+                selectedModels[provider.id] = nil
+            }
+            if let index = providers.firstIndex(where: { $0.id == provider.id }),
+               !inspection.models.contains(providers[index].defaultModel) {
+                providers[index].defaultModel = inspection.defaultModel
+            }
+            claudeCodeStatus = .ready(detail: inspection.detail)
+        case .failure(let error):
+            switch error.reason {
+            case .missing: claudeCodeStatus = .missing
+            case .notSignedIn: claudeCodeStatus = .notSignedIn
+            case .protocolFailure: claudeCodeStatus = .failed(error.message)
+            }
+            modelFetchErrors[provider.id] = error.message
+        }
+    }
+
     /// Adds a row preconfigured from a free-tier template — a normal custom
     /// provider (deletable, images-optimistic) that remembers its origin so
     /// Settings can badge it "Free" and link where the key comes from. Same
@@ -1059,10 +1119,16 @@ final class ProviderStore: ObservableObject {
             Task { await refreshOpenCode() }
             return
         }
+        if provider.kind == .claudeCode {
+            guard !autoFetched.contains(id), claudeCodeStatus != .checking else { return }
+            autoFetched.insert(id)
+            Task { await refreshClaudeCode() }
+            return
+        }
         guard (knownModels[id] ?? []).isEmpty, !autoFetched.contains(id), !isFetching(id) else { return }
         let hasKey = !key(for: id).isEmpty
         let isLocal = provider.baseURL.contains("localhost") || provider.baseURL.contains("127.0.0.1")
-        guard provider.kind == .chatGPT || hasKey || isLocal else { return }
+        guard provider.kind == .openAICompatible, hasKey || isLocal else { return }
         autoFetched.insert(id)
         Task { await fetchModels(for: id) }
     }
@@ -1073,18 +1139,17 @@ final class ProviderStore: ObservableObject {
 
     func fetchModels(for id: UUID) async {
         guard let provider = providers.first(where: { $0.id == id }) else { return }
-        // The ChatGPT backend has no /models endpoint — the catalog is fixed.
-        if provider.kind == .chatGPT {
-            applyChatGPTCatalog()
-            modelFetchErrors[id] = nil
-            return
-        }
+        if provider.kind == .legacyChatGPT { return }
         if provider.kind == .codexAppServer {
             await refreshCodexAppServer(includeModels: true)
             return
         }
         if provider.kind == .openCode {
             await refreshOpenCode()
+            return
+        }
+        if provider.kind == .claudeCode {
+            await refreshClaudeCode()
             return
         }
         fetchingProviders.insert(id)

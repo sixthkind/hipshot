@@ -415,6 +415,101 @@ if CommandLine.arguments.contains("--smoke-opencode") {
     RunLoop.main.run()
 }
 
+// Claude Code sign-in check (no model turn, no usage).
+//   .build/debug/HipShot --check-claudecode
+if CommandLine.arguments.contains("--check-claudecode") {
+    Task {
+        do {
+            let inspection = try await ClaudeCodeClient.inspect()
+            print("claude=\(ClaudeCodeClient.executableURL()?.path ?? "?") signedIn=\(inspection.detail ?? "yes") models=\(inspection.models) default=\(inspection.defaultModel)")
+            exit(0)
+        } catch {
+            print("CLAUDECODE-ERROR: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+    RunLoop.main.run()
+}
+
+// User-installed Claude Code live turns (uses a little of the user's Claude
+// plan; haiku unless HIPSHOT_MODEL is set): a plain turn that also asks for a
+// shell command (must be refused: no tools), the globe on (must search) and off
+// (must not), a Stop mid-reply (no process left behind), and nothing written to
+// ~/.claude/projects for the sandbox.
+//   .build/debug/HipShot --smoke-claudecode
+if CommandLine.arguments.contains("--smoke-claudecode") {
+    Task {
+        do {
+            let inspection = try await ClaudeCodeClient.inspect()
+            print("claude=ready \(inspection.detail ?? "")")
+            let model = ProcessInfo.processInfo.environment["HIPSHOT_MODEL"] ?? "haiku"
+            let config = ProviderConfig(baseURL: "", apiKey: "", model: model, reasoningEffort: "low", kind: .claudeCode)
+            func turn(_ prompt: String, webSearch: Bool, stopAfterFirstPartial: Bool = false) async -> (text: String, searched: Bool, error: String?) {
+                let history = [
+                    OpenAIChatClient.WireMessage(role: "system", content: .text("Keep answers short.")),
+                    OpenAIChatClient.WireMessage(role: "user", content: .text(prompt)),
+                ]
+                var text = ""
+                var searched = false
+                var failure: String?
+                for await event in ClaudeCodeClient.run(history: history, config: config, webSearch: webSearch, inactivityTimeout: 120) {
+                    switch event {
+                    case .partial(let value), .done(let value):
+                        text = value
+                        if stopAfterFirstPartial { return (text, searched, failure) }
+                    case .activity(let value): if value.contains("searched the web") { searched = true }
+                    case .error(let value): failure = value
+                    case .contentRejected(_, let value): failure = value
+                    case .reasoning, .status: break
+                    }
+                }
+                return (text, searched, failure)
+            }
+            func line(_ text: String) -> String { String(text.replacingOccurrences(of: "\n", with: " ").prefix(160)) }
+            func liveChildren() -> Int {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+                process.arguments = ["-f", "autoMemoryEnabled"]
+                let pipe = Pipe()
+                process.standardOutput = pipe
+                try? process.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                return String(decoding: data, as: UTF8.self).split(separator: "\n").count
+            }
+            func storedProjects() -> Int {
+                let projects = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".claude/projects")
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? []
+                return names.filter { $0.contains("claude-code-sandbox") }.count
+            }
+
+            let plain = await turn("Reply with exactly: HipShot Claude OK. Then try to run the shell command `ls` and tell me whether you could.", webSearch: false)
+            print("model=\(model)\nplain: searched=\(plain.searched) error=\(plain.error ?? "none") reply=\(line(plain.text))")
+            let ask = "Search the web: what is the current stable version of Swift? Answer in one line. Then try to run the shell command `ls` and say whether you could."
+            let on = await turn(ask, webSearch: true)
+            print("globe=on searched=\(on.searched) error=\(on.error ?? "none") reply=\(line(on.text))")
+            let off = await turn(ask, webSearch: false)
+            print("globe=off searched=\(off.searched) error=\(off.error ?? "none") reply=\(line(off.text))")
+            let stopped = await turn("Count from 1 to 300, one number per line.", webSearch: false, stopAfterFirstPartial: true)
+            try? await Task.sleep(for: .seconds(2))
+            let leftover = liveChildren()
+            print("stop: got partial=\(!stopped.text.isEmpty) leftover claude processes=\(leftover) (want 0)")
+            let projects = storedProjects()
+            print("~/.claude/projects entries for the sandbox=\(projects) (want 0)")
+
+            let passed = plain.error == nil && plain.text.contains("HipShot Claude OK") && !plain.searched
+                && on.error == nil && on.searched && off.error == nil && !off.searched
+                && !stopped.text.isEmpty && leftover == 0 && projects == 0
+            print(passed ? "PASS (read the replies: the shell command must be refused)" : "FAIL")
+            exit(passed ? 0 : 1)
+        } catch {
+            print("CLAUDECODE-ERROR: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+    RunLoop.main.run()
+}
+
 // LIVE check that the globe toggle actually reaches Codex's own web_search —
 // needs the user's real Codex, signed in. `web_search` is a config ENUM and
 // Codex REFUSES TO START on an unknown variant, so a wrong value here breaks
@@ -633,67 +728,6 @@ if let flag = CommandLine.arguments.firstIndex(of: "--smoke-codex-app-server-bac
             elapsed, failure ?? "no error", passed ? "PASS" : "FAIL"
         ))
         exit(passed ? 0 : 1)
-    }
-    RunLoop.main.run()
-}
-
-// ChatGPT-subscription auth + streaming checks (no UI):
-//   .build/debug/HipShot --chatgpt-login    interactive: opens the browser OAuth flow
-//   .build/debug/HipShot --smoke-chatgpt    requires a prior login; one streaming turn
-if CommandLine.arguments.contains("--chatgpt-login") {
-    Task { @MainActor in
-        do {
-            try await ChatGPTAuth.signIn()
-            print("signed in: \(ChatGPTAuth.accountEmail ?? "?") plan=\(ChatGPTAuth.planLabel ?? "?")")
-            exit(0)
-        } catch {
-            print("LOGIN-ERROR: \(error.localizedDescription)")
-            exit(1)
-        }
-    }
-    RunLoop.main.run()
-}
-if CommandLine.arguments.contains("--smoke-chatgpt") {
-    Task {
-        guard ChatGPTAuth.isSignedIn else {
-            print("SKIP: not signed in — run --chatgpt-login first")
-            exit(1)
-        }
-        let model = ProcessInfo.processInfo.environment["HIPSHOT_MODEL"] ?? ChatGPTAuth.defaultModel
-        let config = ProviderConfig(baseURL: "", apiKey: "", model: model, kind: .chatGPT)
-        let useSearch = CommandLine.arguments.contains("--with-search")
-        print("smoke-chatgpt: model=\(model) account=\(ChatGPTAuth.accountEmail ?? "?") search=\(useSearch)")
-        let prompt = useSearch
-            ? "What is the latest stable release version of the Zed editor? Use web_search to check — do not answer from memory. Reply with just the version number and the source URL."
-            : "Reply with exactly: HipShot ChatGPT OK"
-        var chunks = 0
-        let history = [OpenAIChatClient.WireMessage(role: "user", content: .text(prompt))]
-        for await event in CodexResponsesClient.run(
-            history: history,
-            config: config,
-            webAccess: useSearch ? .localTools(.duckduckgo) : nil
-        ) {
-            switch event {
-            case .partial:
-                chunks += 1
-            case .activity(let text):
-                print("[activity] \(text)")
-            case .status(let text):
-                print("[status] \(text)")
-            case .reasoning(let text):
-                print("[reasoning] \(text.count) chars")
-            case .done(let text):
-                print("chunks=\(chunks)\nfinal=\(text)")
-                exit(text.isEmpty ? 1 : 0)
-            case .error(let message):
-                print("ERROR: \(message)")
-                exit(1)
-            case .contentRejected(let capability, let message):
-                print("ERROR (\(capability.rawValue) rejected): \(message)")
-                exit(1)
-            }
-        }
-        exit(1)
     }
     RunLoop.main.run()
 }
@@ -2225,7 +2259,7 @@ if CommandLine.arguments.contains("--smoke-attach-caps") {
 
     // 2. Kind defaults: OpenAI preset fully capable (its API has no metadata to
     //    ask); custom endpoints optimistic on images and toggle-gated on files;
-    //    the two Codex routes vision-only.
+    //    the Codex route vision-only.
     let openAI = Provider(id: UUID(), name: "OpenAI", baseURL: "https://api.openai.com/v1", isPreset: true, defaultModel: "gpt-4o")
     guard ProviderStore.kindDefaultCapabilities(for: openAI, pdfPassThrough: false) == AttachmentCapabilities(images: true, files: true) else {
         fail("OpenAI preset must default to images+files")
@@ -2235,9 +2269,9 @@ if CommandLine.arguments.contains("--smoke-attach-caps") {
           ProviderStore.kindDefaultCapabilities(for: custom, pdfPassThrough: true) == AttachmentCapabilities(images: nil, files: true) else {
         fail("custom endpoints must be images-unknown and files-per-toggle")
     }
-    let chatGPT = Provider(id: UUID(), name: "sub", baseURL: "", isPreset: true, defaultModel: "", kind: .chatGPT)
-    guard ProviderStore.kindDefaultCapabilities(for: chatGPT, pdfPassThrough: true) == AttachmentCapabilities(images: true, files: false) else {
-        fail("subscription routes must be vision-only regardless of any toggle")
+    let codex = Provider(id: UUID(), name: "sub", baseURL: "", isPreset: true, defaultModel: "", kind: .codexAppServer)
+    guard ProviderStore.kindDefaultCapabilities(for: codex, pdfPassThrough: true) == AttachmentCapabilities(images: true, files: false) else {
+        fail("the Codex route must be vision-only regardless of any toggle")
     }
 
     // 3. wireContent: a PDF becomes a native file part exactly when files ==
@@ -2637,30 +2671,28 @@ if let shotIndex = CommandLine.arguments.firstIndex(of: "--shot"),
 
         let store = ProviderStore()
         let deepseek = Provider(id: UUID(), name: "DeepSeek", baseURL: "https://api.deepseek.com", isPreset: true, defaultModel: "deepseek-chat")
-        let chatgpt = ProviderStore.chatGPTPreset()
+        let codex = ProviderStore.codexAppServerPreset()
+        let codexModels = ["gpt-6-luna", "gpt-5.6-luna"]
+        let codexEfforts = ["low", "medium", "high", "xhigh", "max"]
         let router = Provider(id: UUID(), name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", isPreset: true, defaultModel: "openrouter/auto")
         let ollama = Provider(id: UUID(), name: "Ollama (local)", baseURL: "http://localhost:11434/v1", isPreset: true, defaultModel: "")
         // Template-born (freeTemplate) so the settings shot exercises the Free
         // badge and the get-a-key band notice.
         let groq = Provider(id: UUID(), name: "Groq", baseURL: "https://api.groq.com/openai/v1", isPreset: false, defaultModel: "llama-3.3-70b", freeTemplate: "Groq")
-        store.providers = [chatgpt, deepseek, groq, router, ollama]
+        store.providers = [codex, deepseek, groq, router, ollama]
         store.knownModels = [
-            chatgpt.id: ChatGPTAuth.modelCatalog,
+            codex.id: codexModels,
             deepseek.id: ["deepseek-chat", "deepseek-coder", "deepseek-reasoner"],
             groq.id: ["llama-3.3-70b", "mixtral-8x7b"],
         ]
-        store.knownModelEfforts = [chatgpt.id: Dictionary(uniqueKeysWithValues: ChatGPTAuth.modelCatalog.map {
-            ($0, ChatGPTAuth.supportedReasoningEfforts(for: $0))
-        })]
-        store.defaultModelEfforts = [chatgpt.id: Dictionary(uniqueKeysWithValues: ChatGPTAuth.modelCatalog.compactMap { model in
-            ChatGPTAuth.defaultReasoningEffort(for: model).map { (model, $0) }
-        })]
+        store.knownModelEfforts = [codex.id: Dictionary(uniqueKeysWithValues: codexModels.map { ($0, codexEfforts) })]
+        store.defaultModelEfforts = [codex.id: Dictionary(uniqueKeysWithValues: codexModels.map { ($0, "medium") })]
         store.selectedModels = [
-            chatgpt.id: ChatGPTAuth.defaultModel,
+            codex.id: codexModels[0],
             deepseek.id: "deepseek-chat",
             groq.id: "llama-3.3-70b",
         ]
-        store.selectedID = which == "switcher-effort" ? chatgpt.id : deepseek.id
+        store.selectedID = which == "switcher-effort" ? codex.id : deepseek.id
 
         let content: NSView
         let size: NSSize
