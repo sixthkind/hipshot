@@ -55,6 +55,10 @@ struct SettingsView: View {
     @AppStorage("appearance") private var appearanceRaw = AppearanceChoice.auto.rawValue
     @AppStorage(UpdateChecker.automaticChecksKey) private var automaticUpdateChecks = true
     @AppStorage(CodexAppServerClient.executablePathKey) private var codexExecutablePath = ""
+    @AppStorage(OpenCodeACPClient.executablePathKey) private var openCodeExecutablePath = ""
+    @AppStorage(OpenCodeACPClient.ModelGroup.go.defaultsKey) private var openCodeGoModels = true
+    @AppStorage(OpenCodeACPClient.ModelGroup.free.defaultsKey) private var openCodeFreeModels = true
+    @AppStorage(OpenCodeACPClient.ModelGroup.paid.defaultsKey) private var openCodePaidModels = false
     @FocusState private var focusedCommandName: UUID?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -549,6 +553,15 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(store.hasCodexAppServer)
+                    Button("OpenCode (installed app)") {
+                        let id = store.addOpenCode()
+                        keyDraft = ""
+                        editingID = id
+                        if store.openCodeStatus == .unknown {
+                            Task { await store.refreshOpenCode() }
+                        }
+                    }
+                    .disabled(store.hasOpenCode)
                 }
                 Section("APIs") {
                     Button("OpenAI") {
@@ -606,6 +619,16 @@ struct SettingsView: View {
             case .failed: return "Codex app-server unavailable"
             }
         }
+        if provider.kind == .openCode {
+            switch store.openCodeStatus {
+            case .unknown: return "Not checked"
+            case .checking: return "Checking installed OpenCode…"
+            case .ready(let count): return "Installed OpenCode · \(count) model\(count == 1 ? "" : "s")"
+            case .missing: return "OpenCode not found · install it yourself"
+            case .notSignedIn: return "OpenCode installed · run opencode auth login"
+            case .failed: return "OpenCode unavailable"
+            }
+        }
         let host = URL(string: provider.baseURL)?.host ?? provider.baseURL
         let isLocal = ["localhost", "127.0.0.1"].contains(host)
         guard store.isConfigured(provider) else {
@@ -639,6 +662,10 @@ struct SettingsView: View {
                store.codexAppServerStatus == .unknown {
                 Task { await store.refreshCodexAppServer(includeModels: true) }
             }
+            if store.providers.first(where: { $0.id == id })?.kind == .openCode,
+               store.openCodeStatus == .unknown {
+                Task { await store.refreshOpenCode() }
+            }
         }
     }
 
@@ -657,6 +684,8 @@ struct SettingsView: View {
                 chatGPTAuthRows
             } else if provider.kind == .codexAppServer {
                 codexAppServerRows
+            } else if provider.kind == .openCode {
+                openCodeRows
             } else if let index {
                 if let template = FreeProviderTemplate.named(provider.freeTemplate) {
                     freeTierNotice(template)
@@ -794,6 +823,8 @@ struct SettingsView: View {
         switch provider.kind {
         case .chatGPT, .codexAppServer:
             return "Images are sent to the model; PDFs go as extracted text (this route has no file upload)."
+        case .openCode:
+            return "Text only for now: images are not sent through OpenCode, and PDFs go as extracted text."
         case .openAICompatible:
             if provider.isPreset, provider.baseURL.contains("api.openai.com") {
                 return "Images and PDFs are sent to the model directly; one that rejects them shows an explicit error."
@@ -926,6 +957,91 @@ struct SettingsView: View {
         .font(.caption)
         .foregroundStyle(.orange)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Local OpenCode bridge (OpenCode Go models). Installation and login belong
+    /// to OpenCode; HipShot only starts `opencode acp`.
+    @ViewBuilder
+    private var openCodeRows: some View {
+        editorField("OpenCode path") {
+            HStack(spacing: 6) {
+                TextField("Auto-detect", text: $openCodeExecutablePath)
+                    .help("Leave empty to auto-detect, or enter the path `which opencode` prints in Terminal.")
+                    .onChange(of: openCodeExecutablePath) { _, _ in
+                        store.invalidateOpenCode()
+                    }
+                Button("Locate…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseFiles = true
+                    panel.canChooseDirectories = false
+                    panel.allowsMultipleSelection = false
+                    panel.showsHiddenFiles = true
+                    panel.message = "Select the opencode executable (the path `which opencode` prints in Terminal)."
+                    if panel.runModal() == .OK, let url = panel.url {
+                        openCodeExecutablePath = url.path
+                    }
+                }
+            }
+        }
+        HStack(spacing: 8) {
+            switch store.openCodeStatus {
+            case .checking:
+                ProgressView().controlSize(.small)
+                Text("Starting opencode and checking its models…").foregroundStyle(.secondary)
+            case .ready(let count):
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                Text("\(count) OpenCode model\(count == 1 ? "" : "s") available")
+            case .missing:
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                Text("OpenCode not found — run `which opencode` in Terminal and paste the result above, or click Locate…")
+                    .lineLimit(3)
+            case .notSignedIn:
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                Text("No models in the groups you turned on — for Go, run `opencode auth login` in Terminal").lineLimit(2)
+            case .failed(let message):
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                Text(message).lineLimit(2)
+            case .unknown:
+                Image(systemName: "questionmark.circle").foregroundStyle(.secondary)
+                Text("Not checked yet").foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button("Check Again") { Task { await store.refreshOpenCode() } }
+                .disabled(store.openCodeStatus == .checking)
+        }
+        .font(.caption)
+
+        editorField("Models") {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Free models", isOn: $openCodeFreeModels)
+                Toggle("Go models", isOn: $openCodeGoModels)
+                Toggle("Paid models", isOn: $openCodePaidModels)
+            }
+            .toggleStyle(.checkbox)
+            // The list is filtered when OpenCode is checked, so re-check.
+            .onChange(of: openCodeGoModels) { _, _ in Task { await store.refreshOpenCode() } }
+            .onChange(of: openCodeFreeModels) { _, _ in Task { await store.refreshOpenCode() } }
+            .onChange(of: openCodePaidModels) { _, _ in Task { await store.refreshOpenCode() } }
+        }
+
+        Label {
+            Text("You must install and maintain OpenCode yourself and sign in with `opencode auth login`. HipShot does not install OpenCode or copy its credentials; it only starts your local `opencode acp` process.")
+        } icon: {
+            Image(systemName: "info.circle.fill")
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+
+        Text("Chat-only safety: HipShot switches OpenCode to a built-in agent that denies every tool except web search (shell, files and page fetching stay off) and refuses any request the agent makes of HipShot. If that switch is not confirmed, the message is blocked instead of sent. Your OpenCode config is not modified.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+        Text("Web search: OpenCode's own search, switched by the globe in the chat input. It only searches (it can't open pages), and the engine choice in Settings → Providers → Web Search doesn't apply to this provider.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Local Codex bridge. Authentication and installation belong to Codex, not

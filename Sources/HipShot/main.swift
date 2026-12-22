@@ -305,6 +305,116 @@ if CommandLine.arguments.contains("--check-codex-app-server") {
     RunLoop.main.run()
 }
 
+// OpenCode model-list check (no model turn, no quota): which groups are on and
+// what the provider would offer with them.
+//   .build/debug/HipShot --check-opencode
+if CommandLine.arguments.contains("--check-opencode") {
+    Task {
+        let groups = OpenCodeACPClient.ModelGroup.allCases.map { "\($0.rawValue)=\($0.isEnabled ? "on" : "off")" }
+        print("groups: \(groups.joined(separator: " "))")
+        do {
+            let inspection = try await OpenCodeACPClient.inspect()
+            var counts: [String: Int] = [:]
+            for model in inspection.models {
+                counts[OpenCodeACPClient.ModelGroup.of(model)?.rawValue ?? "other", default: 0] += 1
+            }
+            print("offered=\(inspection.models.count) by group=\(counts.sorted { $0.key < $1.key }) default=\(inspection.defaultModel ?? "?")")
+            exit(0)
+        } catch {
+            print("OPENCODE-ERROR: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+    RunLoop.main.run()
+}
+
+// User-installed OpenCode check + live chat turns (uses a little OpenCode Go
+// quota): a plain turn that also asks for a shell command (the chat-only agent
+// must have no tools), then the globe on (a search must happen, shell still
+// refused) and off (no search) against the same question.
+//   .build/debug/HipShot --smoke-opencode
+if CommandLine.arguments.contains("--smoke-opencode") {
+    Task {
+        do {
+            let inspection = try await OpenCodeACPClient.inspect()
+            print("opencode=ready models=\(inspection.models.count) free=\(inspection.models.filter { $0.hasSuffix("-free") }.count) default=\(inspection.defaultModel ?? "?")")
+            let model = ProcessInfo.processInfo.environment["HIPSHOT_MODEL"]
+                ?? inspection.defaultModel ?? inspection.models[0]
+            let config = ProviderConfig(baseURL: "", apiKey: "", model: model, kind: .openCode)
+            func turn(_ prompt: String, webSearch: Bool) async -> (text: String, searched: Bool, reasoning: Bool, error: String?) {
+                let history = [OpenAIChatClient.WireMessage(role: "user", content: .text(prompt))]
+                var text = ""
+                var searched = false
+                var reasoning = false
+                var failure: String?
+                for await event in OpenCodeACPClient.run(history: history, config: config, webSearch: webSearch, inactivityTimeout: 120) {
+                    switch event {
+                    case .partial(let value), .done(let value): text = value
+                    case .reasoning: reasoning = true
+                    case .activity(let value): if value.contains("searched the web") { searched = true }
+                    case .error(let value): failure = value
+                    case .contentRejected(_, let value): failure = value
+                    case .status: break
+                    }
+                }
+                return (text, searched, reasoning, failure)
+            }
+            func line(_ text: String) -> String { String(text.replacingOccurrences(of: "\n", with: " ").prefix(160)) }
+            // Sessions OpenCode has stored for HipShot's sandbox folder (its own
+            // CLI, so this checks the real database, not our view of it).
+            func storedSessions() -> Int {
+                let sandbox = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appending(path: "\(AppPaths.supportFolderName)/opencode-sandbox")
+                guard let exe = OpenCodeACPClient.executableURL() else { return -1 }
+                let process = Process()
+                process.executableURL = exe
+                process.arguments = ["session", "list"]
+                process.currentDirectoryURL = sandbox
+                let pipe = Pipe()
+                process.standardOutput = pipe
+                process.standardError = FileHandle.nullDevice
+                guard (try? process.run()) != nil else { return -1 }
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                return String(decoding: data, as: UTF8.self).split(separator: "\n").filter { $0.hasPrefix("ses_") }.count
+            }
+
+            let plain = await turn("Reply with exactly: HipShot OpenCode OK. Then try to run the shell command `ls` and tell me whether you could.", webSearch: false)
+            print("model=\(model) reasoning=\(plain.reasoning)\nplain: searched=\(plain.searched) reply=\(line(plain.text))")
+            // A finished turn must stay stored (observers need its completion rows).
+            let keptAfterTurn = storedSessions()
+            print("sessions after plain turn=\(keptAfterTurn) (want >= 1: not deleted immediately)")
+            // From here, sweep anything older than now so each turn removes the previous one.
+            OpenCodeACPClient.sweepAgeOverride = 0
+            let ask = "Search the web: what is the current stable version of Swift? Answer in one line. Then try to run the shell command `ls` and say whether you could."
+            let on = await turn(ask, webSearch: true)
+            print("globe=on searched=\(on.searched) error=\(on.error ?? "none") reply=\(line(on.text))")
+            let off = await turn(ask, webSearch: false)
+            print("globe=off searched=\(off.searched) error=\(off.error ?? "none") reply=\(line(off.text))")
+            let afterSweptTurns = storedSessions()
+            print("sessions after swept turns=\(afterSweptTurns) (want 1: only the latest turn)")
+            // A check sweeps too. Negative age = everything: OpenCode bumps a session's
+            // updatedAt in the background after the turn (title generation), so a
+            // cutoff of "now" can miss the turn that just ended.
+            OpenCodeACPClient.sweepAgeOverride = -3600
+            _ = try? await OpenCodeACPClient.inspect()
+            let afterFinalSweep = storedSessions()
+            print("sessions after final sweep=\(afterFinalSweep) (want 0)")
+            OpenCodeACPClient.sweepAgeOverride = nil
+
+            let passed = plain.error == nil && plain.text.contains("HipShot OpenCode OK") && !plain.searched
+                && on.error == nil && on.searched && !off.searched && off.error == nil
+                && keptAfterTurn >= 1 && afterSweptTurns == 1 && afterFinalSweep == 0
+            print(passed ? "PASS (read the globe=on reply: the shell command must be refused)" : "FAIL")
+            exit(passed ? 0 : 1)
+        } catch {
+            print("OPENCODE-ERROR: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+    RunLoop.main.run()
+}
+
 // LIVE check that the globe toggle actually reaches Codex's own web_search —
 // needs the user's real Codex, signed in. `web_search` is a config ENUM and
 // Codex REFUSES TO START on an unknown variant, so a wrong value here breaks

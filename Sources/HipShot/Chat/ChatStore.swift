@@ -265,6 +265,10 @@ final class ChatStore: ObservableObject {
             // duplicates its message (they had already drifted) and puts its
             // filesystem probing on the main thread in the send path.
             break
+        case .openCode:
+            // Like Codex: the client resolves the binary and reports a missing
+            // install or login as an error event.
+            break
         case .openAICompatible:
             let isLocal = config.baseURL.contains("localhost") || config.baseURL.contains("127.0.0.1")
             if config.apiKey.isEmpty && !isLocal {
@@ -282,7 +286,8 @@ final class ChatStore: ObservableObject {
         // fallback warning) for a provider that cannot consume it — the globe
         // instead switches Codex's NATIVE web_search on at launch.
         let codexWebSearch = config.kind == .codexAppServer && Self.webSearchEnabled
-        let webAccess = config.kind == .codexAppServer
+        let openCodeWebSearch = config.kind == .openCode && Self.webSearchEnabled
+        let webAccess = (config.kind == .codexAppServer || config.kind == .openCode)
             ? nil
             : resolveWebAccess(providerBaseURL: config.baseURL)
 
@@ -333,6 +338,8 @@ final class ChatStore: ObservableObject {
             )
         case .codexAppServer:
             stream = CodexAppServerClient.run(history: history, config: config, webSearch: codexWebSearch)
+        case .openCode:
+            stream = OpenCodeACPClient.run(history: history, config: config, webSearch: openCodeWebSearch)
         case .openAICompatible:
             stream = OpenAIChatClient.run(history: history, config: config, webAccess: webAccess)
         }

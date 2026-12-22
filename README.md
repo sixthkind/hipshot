@@ -149,6 +149,8 @@ Version 0.2.3 — built for personal use and shared as-is. Out of scope by desig
 
 The direct ChatGPT-subscription path is unofficial and potentially risky, so it is disabled in the app (`ProviderStore.directChatGPTEnabled`); its code is kept dormant. Instead, HipShot delegates to the user's own Codex installation through the experimental `codex app-server` protocol. That path requires the user to install, authenticate, and maintain Codex, and may need compatibility updates as the protocol evolves.
 
+Similarly, **Add Provider → Subscriptions → OpenCode (installed app)** drives your own `opencode acp` process to use OpenCode Go and OpenCode's free models. HipShot switches OpenCode to a built-in agent with every tool denied (and blocks the message if that switch isn't confirmed), sends text only for now, and never touches your OpenCode config or credentials. Check it with `.build/debug/HipShot --smoke-opencode` (uses a little Go quota).
+
 ---
 
 <sub>HipShot began as a fork of [PopChat](https://github.com/lec77/PopChat) by [Le Chen](https://github.com/lec77), used under the [MIT License](LICENSE). Terminal mode is built on [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) by Miguel de Icaza (MIT).</sub>

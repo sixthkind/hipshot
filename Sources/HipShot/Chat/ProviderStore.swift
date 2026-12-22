@@ -8,6 +8,7 @@ enum ProviderKind: String, Codable {
     case openAICompatible
     case chatGPT
     case codexAppServer
+    case openCode
 }
 
 /// A provider is an identity — base URL + display name. API keys live in the local
@@ -38,7 +39,7 @@ struct Provider: Identifiable, Codable, Equatable {
 
     /// Custom rows, plus presets that are opt-in from Add Provider (Codex, OpenAI).
     var isRemovable: Bool {
-        !isPreset || kind == .codexAppServer || baseURL == ProviderStore.openAIBaseURL
+        !isPreset || kind == .codexAppServer || kind == .openCode || baseURL == "https://api.openai.com/v1"
     }
 
     // Provider lists persisted before the ChatGPT kind existed have no `kind` field.
@@ -211,6 +212,9 @@ final class ProviderStore: ObservableObject {
     @Published var modelFetchErrors: [UUID: String] = [:]
     @Published var fetchingProviders: Set<UUID> = []
     @Published var codexAppServerStatus: CodexAppServerStatus = .unknown
+    @Published var openCodeStatus: OpenCodeStatus = .unknown
+    private var openCodeGeneration = 0
+    private var openCodeRefreshTask: Task<Void, Never>?
     /// Providers the switcher has already auto-fetched this launch, so landing on
     /// a provider whose server is down doesn't re-fire on every preview.
     private var autoFetched: Set<UUID> = []
@@ -422,6 +426,12 @@ final class ProviderStore: ObservableObject {
     /// auth/transport code stays compiled so it can be re-enabled later.
     static let directChatGPTEnabled = false
 
+    static let openCodeProviderName = "OpenCode"
+
+    static func openCodePreset() -> Provider {
+        Provider(id: UUID(), name: openCodeProviderName, baseURL: "", isPreset: true, defaultModel: "", kind: .openCode)
+    }
+
     static let openAIBaseURL = "https://api.openai.com/v1"
 
     /// The OpenAI API provider: opt-in from Settings > Add Provider > APIs, so
@@ -473,6 +483,18 @@ final class ProviderStore: ObservableObject {
                 // catalog is evidence the last check succeeded; keep it visible
                 // and let previewing it re-verify. `.checking` reuses the same
                 // answer so the row doesn't blink out during a re-check.
+                return !(knownModels[provider.id] ?? []).isEmpty
+            case .missing, .notSignedIn, .failed:
+                return false
+            }
+        }
+        if provider.kind == .openCode {
+            switch openCodeStatus {
+            case .ready:
+                return true
+            case .unknown, .checking:
+                // Same reasoning as the Codex case: status is per-process, so a
+                // persisted catalog stands in until the on-demand check runs.
                 return !(knownModels[provider.id] ?? []).isEmpty
             case .missing, .notSignedIn, .failed:
                 return false
@@ -609,6 +631,9 @@ final class ProviderStore: ObservableObject {
             // Fixed catalogs, all gpt-5 family: vision yes; neither path has a
             // file-upload channel, so PDFs stay locally extracted.
             return AttachmentCapabilities(images: true, files: false)
+        case .openCode:
+            // The OpenCode adapter sends text only for now (no image parts).
+            return AttachmentCapabilities(images: false, files: false)
         case .openAICompatible:
             if provider.isPreset, provider.baseURL.contains("api.openai.com") {
                 return AttachmentCapabilities(images: true, files: true)
@@ -846,6 +871,86 @@ final class ProviderStore: ObservableObject {
 
     var hasOpenAI: Bool { providers.contains { $0.baseURL == Self.openAIBaseURL } }
 
+    /// Adds the OpenCode provider (Settings > Add Provider). One only, like Codex.
+    @discardableResult
+    func addOpenCode() -> UUID {
+        if let existing = providers.first(where: { $0.kind == .openCode }) { return existing.id }
+        let provider = Self.openCodePreset()
+        providers.append(provider)
+        return provider.id
+    }
+
+    var hasOpenCode: Bool { providers.contains { $0.kind == .openCode } }
+
+    /// Asks the installed OpenCode for its Go model catalog and readiness.
+    /// Concurrent callers share one in-flight check.
+    func refreshOpenCode(
+        inspection: @escaping @Sendable () async throws -> OpenCodeACPClient.Inspection = {
+            try await OpenCodeACPClient.inspect()
+        }
+    ) async {
+        guard providers.contains(where: { $0.kind == .openCode }) else { return }
+        if let inFlight = openCodeRefreshTask { await inFlight.value; return }
+        let task = Task { @MainActor [weak self] in
+            await self?.performOpenCodeRefresh(inspection: inspection)
+            self?.openCodeRefreshTask = nil
+        }
+        openCodeRefreshTask = task
+        await task.value
+    }
+
+    /// Forget what was learned about the installed OpenCode (its path changed).
+    func invalidateOpenCode() {
+        openCodeGeneration += 1
+        openCodeStatus = .unknown
+        guard let provider = providers.first(where: { $0.kind == .openCode }) else { return }
+        autoFetched.remove(provider.id)
+        fetchingProviders.remove(provider.id)
+        modelFetchErrors[provider.id] = nil
+    }
+
+    private func performOpenCodeRefresh(
+        inspection: @escaping @Sendable () async throws -> OpenCodeACPClient.Inspection
+    ) async {
+        guard let provider = providers.first(where: { $0.kind == .openCode }) else { return }
+        let generation = openCodeGeneration
+        openCodeStatus = .checking
+        fetchingProviders.insert(provider.id)
+        let result: Result<OpenCodeACPClient.Inspection, OpenCodeACPClient.ClientError>
+        do {
+            result = .success(try await inspection())
+        } catch let error as OpenCodeACPClient.ClientError {
+            result = .failure(error)
+        } catch {
+            result = .failure(OpenCodeACPClient.ClientError(message: "Checking OpenCode failed: \(error.localizedDescription)"))
+        }
+        fetchingProviders.remove(provider.id)
+        guard generation == openCodeGeneration else { return }
+        switch result {
+        case .success(let inspection):
+            modelFetchErrors[provider.id] = nil
+            knownModels[provider.id] = inspection.models
+            // A model group switched off in Settings takes its models with it:
+            // forget a remembered pick that is no longer offered.
+            if let chosen = selectedModels[provider.id], !inspection.models.contains(chosen) {
+                selectedModels[provider.id] = nil
+            }
+            if let index = providers.firstIndex(where: { $0.id == provider.id }),
+               let discovered = inspection.defaultModel ?? inspection.models.first,
+               !inspection.models.contains(providers[index].defaultModel) {
+                providers[index].defaultModel = discovered
+            }
+            openCodeStatus = .ready(modelCount: inspection.models.count)
+        case .failure(let error):
+            switch error.reason {
+            case .missing: openCodeStatus = .missing
+            case .notSignedIn: openCodeStatus = .notSignedIn
+            case .protocolFailure: openCodeStatus = .failed(error.message)
+            }
+            modelFetchErrors[provider.id] = error.message
+        }
+    }
+
     var hasCodexAppServer: Bool { providers.contains { $0.kind == .codexAppServer } }
 
     /// Adds a row preconfigured from a free-tier template — a normal custom
@@ -948,6 +1053,12 @@ final class ProviderStore: ObservableObject {
             Task { await refreshCodexAppServer(includeModels: true) }
             return
         }
+        if provider.kind == .openCode {
+            guard !autoFetched.contains(id), openCodeStatus != .checking else { return }
+            autoFetched.insert(id)
+            Task { await refreshOpenCode() }
+            return
+        }
         guard (knownModels[id] ?? []).isEmpty, !autoFetched.contains(id), !isFetching(id) else { return }
         let hasKey = !key(for: id).isEmpty
         let isLocal = provider.baseURL.contains("localhost") || provider.baseURL.contains("127.0.0.1")
@@ -970,6 +1081,10 @@ final class ProviderStore: ObservableObject {
         }
         if provider.kind == .codexAppServer {
             await refreshCodexAppServer(includeModels: true)
+            return
+        }
+        if provider.kind == .openCode {
+            await refreshOpenCode()
             return
         }
         fetchingProviders.insert(id)
