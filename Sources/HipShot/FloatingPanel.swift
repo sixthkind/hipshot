@@ -69,7 +69,7 @@ final class FloatingPanel: NSPanel {
     /// EXACT modifiers here rather than as SwiftUI shortcuts: SwiftUI fired
     /// ⇧⌘T's button for a plain ⌘T. Returns whether the shortcut was used.
     var onShortcut: ((PanelShortcut) -> Bool)?
-    enum PanelShortcut { case newTab, toggleMode, previous, next, toggleLarge, nextProject, openSelector, closeTab, copyResponse, editPrompt, retry }
+    enum PanelShortcut { case newTab, toggleMode, toggleAgents, previous, next, toggleLarge, nextProject, openSelector, closeTab, copyResponse, editPrompt, retry }
 
     static func shortcut(for event: NSEvent) -> PanelShortcut? {
         // Only the four real modifiers: arrow-key events also carry .function
@@ -82,6 +82,7 @@ final class FloatingPanel: NSPanel {
         if AppShortcut.newTab.matches(event) { return .newTab }
         if AppShortcut.closeTab.matches(event) { return .closeTab }
         if AppShortcut.toggleTerminal.matches(event) { return .toggleMode }
+        if AppShortcut.toggleAgents.matches(event) { return .toggleAgents }
         if AppShortcut.previousTab.matches(event) { return .previous }
         if AppShortcut.nextTab.matches(event) { return .next }
         // Terminal mode only; the handler declines it in chat.

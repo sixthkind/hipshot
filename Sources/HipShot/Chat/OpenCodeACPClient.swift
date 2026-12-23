@@ -309,6 +309,8 @@ enum OpenCodeACPClient {
         guard let sessionID = created["sessionId"] as? String else {
             throw ClientError(message: "OpenCode returned an invalid session/new response.")
         }
+        // HipShot's own chat: not an agent at work for the Agents monitor.
+        OpenCodeReader.markOwnSession(sessionID)
         let switched = try session.call("session/set_config_option", [
             "sessionId": sessionID, "configId": "mode", "value": chatAgentName,
         ])

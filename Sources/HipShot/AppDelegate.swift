@@ -66,6 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in
             self?.panelController.prewarm()
             self?.presentLaunchUI(loginItem: loginItem)
+            // Coding agents (Settings › Agents): reads their local logs on a
+            // background queue; the panel and the notch indicator follow it.
+            AgentMonitor.shared.startFollowingSettings()
         }
 
         // Not in the prewarm block: launch has nothing to gain from it, and the
@@ -191,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Terminal sessions are children of HipShot: quitting hangs them up.
     func applicationWillTerminate(_ notification: Notification) {
         TerminalSessionStore.shared.terminateAll()
+        AgentMonitor.shared.saveNow()
     }
 
     func applicationDidResignActive(_ notification: Notification) {

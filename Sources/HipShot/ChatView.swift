@@ -68,6 +68,7 @@ struct ChatView: View {
     /// every streamed line and must not re-evaluate body.
     @State private var fitBox = FitBox()
     @AppStorage(AppDefaults.terminalEnabledKey) private var terminalEnabled = AppDefaults.terminalEnabledDefault
+    @AppStorage(AgentMonitor.enabledKey) private var agentsEnabled = true
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -153,6 +154,8 @@ struct ChatView: View {
         .onChange(of: state.selectorRequest) { _, _ in
             if state.mode == .terminal {
                 projectsShown.toggle()
+            } else if state.mode == .agents {
+                stepAgentPeriod()
             } else {
                 switcherShown.toggle()
             }
@@ -198,8 +201,8 @@ struct ChatView: View {
     /// Tells the panel how tall the chat wants to be (notch style, with
     /// messages). The large editor fills the maximum, so it asks for `nil`.
     private func reportFit() {
-        guard notchStyle, !store.messages.isEmpty || state.mode == .terminal else { return }
-        if draftEditorShown || state.mode == .terminal {
+        guard notchStyle, !store.messages.isEmpty || state.mode != .chat else { return }
+        if draftEditorShown || state.mode != .chat {
             onFitHeightChange(nil)
         } else if fitBox.transcript > 0, fitBox.composer > 0 {
             onFitHeightChange(fitBox.transcript + fitBox.composer)
@@ -208,11 +211,29 @@ struct ChatView: View {
 
     @ViewBuilder
     private var mainContent: some View {
-        if state.mode == .terminal {
-            terminalContent
-        } else {
-            chatContent
+        switch state.mode {
+        case .terminal: terminalContent
+        case .agents: agentsContent
+        case .chat: chatContent
         }
+    }
+
+    private var agentsContent: some View {
+        VStack(spacing: 0) {
+            if !notchStyle {
+                pillsRow
+                    .padding(12)
+                    .background(dragStrip)
+            }
+            AgentsModeView(period: $state.agentPeriod)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func stepAgentPeriod() {
+        let periods = AgentPeriod.allCases
+        let index = periods.firstIndex(of: state.agentPeriod) ?? 0
+        state.agentPeriod = periods[(index + 1) % periods.count]
     }
 
     private var terminalContent: some View {
@@ -326,11 +347,49 @@ struct ChatView: View {
     /// switcher in terminal mode.
     @ViewBuilder
     private func leadingPill(compact: Bool) -> some View {
-        if state.mode == .chat {
-            modelPill(compact: compact)
-        } else {
-            projectPill(compact: compact)
+        switch state.mode {
+        case .chat: modelPill(compact: compact)
+        case .terminal: projectPill(compact: compact)
+        case .agents: agentPeriodPill(compact: compact)
         }
+    }
+
+    /// Agents mode's left pill: the period the cards cover.
+    private func agentPeriodPill(compact: Bool) -> some View {
+        Menu {
+            ForEach(AgentPeriod.allCases) { period in
+                Button {
+                    state.agentPeriod = period
+                } label: {
+                    if period == state.agentPeriod {
+                        Label(period.label, systemImage: "checkmark")
+                    } else {
+                        Text(period.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "gauge.with.dots.needle.33percent")
+                    .font(.system(size: 10, weight: .medium))
+                Text(state.agentPeriod.label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(compact && projectPillHovered ? .primary : .secondary)
+            .padding(.horizontal, 11)
+            .padding(.vertical, compact ? 4 : 6)
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("Period\(AppShortcut.selector.hint) — ⌘[ / ⌘] step through")
+        .modifier(OptionalPillBackground(enabled: !compact, hovered: projectPillHovered, pressed: false))
+        .onHover { projectPillHovered = $0 }
     }
 
     /// Terminal projects: separate groups of tabs. Each is named after its
@@ -435,6 +494,7 @@ struct ChatView: View {
                 HistoryPopover(store: store)
             }
             }
+            if state.mode != .agents {
             Button {
                 if state.mode == .terminal {
                     // ⌘N: a new project (⌘T is the new tab).
@@ -452,6 +512,24 @@ struct ChatView: View {
             .buttonStyle(.plain)
             .keyboardShortcut(for: .newChat)
             .help((state.mode == .terminal ? "New project" : "New chat") + AppShortcut.newChat.hint)
+            }
+            if agentsEnabled || state.mode == .agents {
+                Button {
+                    state.toggleAgents()
+                    state.focusBump += 1
+                } label: {
+                    Image(systemName: "gauge.with.dots.needle.33percent")
+                        .font(.system(size: 14))
+                        .accentWhenActive(state.mode == .agents, accent)
+                        .frame(width: 20, height: 20)
+                        .background(state.mode == .agents ? Color.primary.opacity(0.14) : .clear, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help((state.mode == .agents
+                       ? (state.modeAfterAgents == .terminal ? "Back to terminal" : "Back to chat")
+                       : "Coding agents") + AppShortcut.toggleAgents.hint)
+            }
             if terminalEnabled || state.mode == .terminal {
                 Button {
                     state.mode = state.mode == .terminal ? .chat : .terminal
@@ -459,6 +537,7 @@ struct ChatView: View {
                 } label: {
                     Image(systemName: "terminal")
                         .font(.system(size: 14))
+                        .accentWhenActive(state.mode == .terminal, accent)
                         .frame(width: 20, height: 20)
                         .background(state.mode == .terminal ? Color.primary.opacity(0.14) : .clear, in: Circle())
                         .contentShape(Circle())
@@ -466,21 +545,10 @@ struct ChatView: View {
                 .buttonStyle(.plain)
                 .help((state.mode == .terminal ? "Back to chat" : "Terminal") + AppShortcut.toggleTerminal.hint)
             }
-            Button {
-                state.pinned.toggle()
-            } label: {
-                Image(systemName: state.pinned ? "pin.fill" : "pin")
-                    .font(.system(size: 14))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 20, height: 20)
-                    .background(state.pinned ? Color.primary.opacity(0.14) : .clear, in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut(for: .pin)
-            .help((state.pinned ? "Unpin — hide when clicking away" : "Pin window on top") + AppShortcut.pin.hint)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: state.pinned)
         }
+        // The pin button is out of the header for now; its shortcut (⌘P by
+        // default, Settings › Shortcuts) still pins and unpins.
+        .keyCommand(for: .pin) { state.pinned.toggle() }
         .foregroundStyle(compact && actionPillHovered ? .primary : .secondary)
         .padding(.horizontal, 8)
         .padding(.vertical, compact ? 2 : 4)
@@ -504,16 +572,27 @@ struct ChatView: View {
         GeometryReader { geometry in
             let side = max(0, (geometry.size.width - state.notchWidth) / 2 - NotchOutline.shoulder)
             HStack(spacing: 0) {
-                leadingPill(compact: true)
-                    .padding(.leading, 12)
-                    .padding(.trailing, 8)
-                    .frame(width: side, alignment: .leading)
+                // Each side: its pill on the outside, the running-agent
+                // badge hugging the notch (glyphs left, reading right) —
+                // where the closed island's wings sit.
+                HStack(spacing: 0) {
+                    leadingPill(compact: true)
+                        .padding(.leading, 12)
+                        .padding(.trailing, 8)
+                    Spacer(minLength: 0)
+                    NotchAgentGlyphs()
+                }
+                .frame(width: side, alignment: .leading)
                 Spacer(minLength: 0)
-                actionPill(compact: true)
-                    .fixedSize()
-                    .padding(.trailing, 12)
-                    .padding(.leading, 8)
-                    .frame(width: side, alignment: .trailing)
+                HStack(spacing: 0) {
+                    NotchAgentReading()
+                    Spacer(minLength: 0)
+                    actionPill(compact: true)
+                        .fixedSize()
+                        .padding(.trailing, 12)
+                        .padding(.leading, 8)
+                }
+                .frame(width: side, alignment: .trailing)
             }
             .padding(.horizontal, NotchOutline.shoulder)
             .frame(width: geometry.size.width, height: state.notchInset)
@@ -1637,5 +1716,14 @@ private struct ChatKeyActions: ViewModifier {
                 guard let announcement else { return }
                 onStepTitle(announcement.title)
             }
+    }
+}
+
+private extension View {
+    /// A header toggle's icon in the accent colour while its mode is on, like
+    /// the composer's web search globe. Otherwise it keeps inheriting the
+    /// bar's style (dimmed, brighter on hover).
+    @ViewBuilder func accentWhenActive(_ active: Bool, _ accent: Color) -> some View {
+        if active { foregroundStyle(accent) } else { self }
     }
 }

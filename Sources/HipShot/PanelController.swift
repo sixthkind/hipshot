@@ -63,8 +63,9 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// far back one still counts as its cause.
     private static let focusLossGrace: TimeInterval = 0.25
     private static let spaceChangeWindow: TimeInterval = 0.6
-    /// The open animation starts from the notch plus the extension.
-    private var openFromExtension = false
+    /// The open animation starts from the notch plus these wings (the
+    /// indicator's, when it was out).
+    private var openFromWings = NotchActivityIndicator.Wings.zero
     /// The next fit comes from a history restore: use the slower curve.
     private var fitIsRestore = false
     /// Animated resizes the controller has running. AppKit reports an
@@ -240,6 +241,22 @@ final class PanelController: NSObject, NSWindowDelegate {
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateActivity() } }
             .store(in: &cancellables)
 
+        // A coding agent starting, working or finishing: the indicator's wings.
+        AgentMonitor.shared.$snapshot
+            .map(\.live)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateActivity() } }
+            .store(in: &cancellables)
+
+        // A click on the indicator: the agents page when agents are at work,
+        // otherwise the chat whose reply is streaming.
+        activity.onClick = { [weak self] agents in
+            guard let self else { return }
+            if agents, AgentMonitor.isEnabled { self.state.mode = .agents }
+            if !self.panel.isVisible || self.isHiding { self.show() } else { self.state.focusBump += 1 }
+        }
+
         // A Panel style change while the panel is up closes it; the next open
         // uses the new style.
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
@@ -323,9 +340,17 @@ final class PanelController: NSObject, NSWindowDelegate {
             case .toggleMode:
                 guard terminalOn else { return false }
                 self.state.mode = self.state.mode == .terminal ? .chat : .terminal
+            case .toggleAgents:
+                guard AgentMonitor.isEnabled || self.state.mode == .agents else { return false }
+                self.state.toggleAgents()
             case .previous, .next:
                 let delta = shortcut == .next ? 1 : -1
-                if self.state.mode == .terminal {
+                if self.state.mode == .agents {
+                    // Agents: step through Today / 7 days / 30 days.
+                    let periods = AgentPeriod.allCases
+                    let index = periods.firstIndex(of: self.state.agentPeriod) ?? 0
+                    self.state.agentPeriod = periods[(index + delta + periods.count) % periods.count]
+                } else if self.state.mode == .terminal {
                     guard terminalOn else { return false }
                     // Tabs wrap around, like Terminal and Safari.
                     let sessions = terminals.sessions
@@ -497,10 +522,15 @@ final class PanelController: NSObject, NSWindowDelegate {
         // below once the panel is laid out and before it is shown.
         snapOutOfLarge()
         isHiding = false
-        // The panel is back: the extension has nothing left to say. Opening
-        // grows from its shape rather than from the bare notch.
-        openFromExtension = activity.isShown
-        activity.hide(animated: false)
+        // Notch style: the panel is back at the notch, and its band shows
+        // what the wings did. Opening grows from their shape rather than from
+        // the bare notch. (The floating style leaves the indicator out.)
+        if PanelStyle.current == .notch {
+            openFromWings = activity.isShown ? activity.wings : .zero
+            activity.hide(animated: false)
+        } else {
+            openFromWings = .zero
+        }
         panel.contentView?.layer?.removeAllAnimations()
         panel.contentView?.layer?.mask = nil
         resetIslandLayers()
@@ -636,16 +666,36 @@ final class PanelController: NSObject, NSWindowDelegate {
         applyFit()
     }
 
-    /// Shows the extension while the notch panel is closed and a reply is
-    /// still streaming; draws it back into the notch otherwise.
+    /// The indicator beside the notch: the chat dot while the notch panel is
+    /// closed and a reply is still streaming; the agents' wings while a coding
+    /// agent works and the panel is not open at the notch (whose band shows
+    /// them then). Drawn back into the notch when neither applies.
     private func updateActivity() {
-        let wanted = notchAnchor != nil && shownStyle == .notch && PanelStyle.current == .notch
-            && !panel.isVisible && !isHiding && chatStore.isStreaming
-        if wanted, let anchor = notchAnchor {
-            activity.show(anchor: anchor)
-        } else {
-            activity.hide(animated: PanelStyle.current == .notch)
-        }
+        // The close animation hands over to the indicator when it lands.
+        guard !isHiding else { return }
+        let openAtNotch = panel.isVisible && notchAnchor != nil
+        let chat = notchAnchor != nil && shownStyle == .notch && PanelStyle.current == .notch
+            && !panel.isVisible && chatStore.isStreaming
+        let live = openAtNotch ? [] : liveAgents
+        let anchor = chat ? notchAnchor : indicatorAnchor
+        activity.update(anchor: anchor, chat: chat, live: live,
+                        animated: PanelStyle.current == .notch || !live.isEmpty || activity.isShown)
+    }
+
+    /// Agent turns the indicator shows (none when it is switched off).
+    private var liveAgents: [AgentLiveTurn] {
+        AgentIndicator.isEnabled ? AgentMonitor.shared.snapshot.live : []
+    }
+
+    /// The notch the agents' wings sit beside: the panel's, when it has a real
+    /// one; otherwise the notched screen's (the floating style, or a panel on
+    /// an external display).
+    private var indicatorAnchor: NotchAnchor? {
+        if let notchAnchor, notchAnchor.isPhysical { return notchAnchor }
+        let notched = NSScreen.screens.filter { $0.safeAreaInsets.top > 0 }
+        let mouse = NSEvent.mouseLocation
+        let screen = notched.first { NSMouseInRect(mouse, $0.frame, false) } ?? notched.first
+        return screen.map { NotchAnchor.anchor(on: $0) }
     }
 
     /// Opens attached to the notch of the screen under the pointer: a black
@@ -724,7 +774,7 @@ final class PanelController: NSObject, NSWindowDelegate {
                 panel.animator().alphaValue = 1
             }
         } else {
-            animateIsland(anchor: anchor, opening: true, extended: openFromExtension) { [weak self] in
+            animateIsland(anchor: anchor, opening: true, wings: openFromWings) { [weak self] in
                 self?.resetIslandLayers()
                 self?.updateResizeHandle()
             }
@@ -736,13 +786,17 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// Shrinks back into the notch, then orders out.
     private func hideIntoNotch(_ anchor: NotchAnchor) {
         resizeHandle.isHidden = true
-        // Closed mid-reply: collapse into the notch plus the extension, with
-        // the indicator already in place when it lands.
-        let extended = anchor.isPhysical && chatStore.isStreaming
+        // Closed mid-reply or while an agent works: collapse into the notch
+        // plus the indicator's wings, with the indicator already in place
+        // when it lands.
+        let chat = anchor.isPhysical && chatStore.isStreaming
+        let live = anchor.isPhysical ? liveAgents : []
+        let wings = NotchActivityIndicator.wings(chat: chat, live: live)
         let finish: () -> Void = { [weak self] in
             guard let self, self.isHiding else { return }
-            if extended, self.chatStore.isStreaming {
-                self.activity.show(anchor: anchor, animated: false)
+            if !wings.isZero {
+                self.activity.update(anchor: anchor, chat: chat && self.chatStore.isStreaming,
+                                     live: self.liveAgents, animated: false)
             }
             self.panel.orderOut(nil)
             self.panel.alphaValue = 1
@@ -759,14 +813,17 @@ final class PanelController: NSObject, NSWindowDelegate {
             }, completionHandler: { MainActor.assumeIsolated(finish) })
             return
         }
-        animateIsland(anchor: anchor, opening: false, extended: extended, completion: finish)
+        animateIsland(anchor: anchor, opening: false, wings: wings, completion: finish)
     }
 
     /// Plays the island's spring between the notch and the open panel. The
     /// black island layer (in the container, free to swing into the margin)
     /// and the chat's clip mask follow the same frames; the chat fades in
     /// just after the island starts opening, and fades out first on closing.
-    private func animateIsland(anchor: NotchAnchor, opening: Bool, extended: Bool = false, completion: @escaping () -> Void) {
+    private func animateIsland(
+        anchor: NotchAnchor, opening: Bool, wings: NotchActivityIndicator.Wings = .zero,
+        completion: @escaping () -> Void
+    ) {
         guard let containerLayer = panel.contentView?.layer, let hostLayer = hostingView.layer else {
             completion()
             return
@@ -797,15 +854,15 @@ final class PanelController: NSObject, NSWindowDelegate {
         hostLayer.removeAnimation(forKey: "islandFade")
         hostLayer.mask?.removeAllAnimations()
         islandOpening = opening ? (motion.frames, CACurrentMediaTime()) : nil
-        // The closed end keeps the activity extension to the notch's left.
-        let extensionWidth = extended ? NotchActivityIndicator.extensionWidth : 0
-        func extra(_ frame: IslandMotion.Frame) -> CGFloat { extensionWidth * (1 - min(1, max(0, frame.shape))) }
+        // The closed end keeps the indicator's wings beside the notch.
+        func closedness(_ frame: IslandMotion.Frame) -> CGFloat { 1 - min(1, max(0, frame.shape)) }
         // Island paths in container coordinates (top edge = island top).
         let islandTop = panel.contentView?.isFlipped == true ? island.minY : containerLayer.bounds.height - island.maxY
         let islandPaths: [CGPath] = motion.frames.map { frame in
             var shift = CGAffineTransform(translationX: 0, y: islandTop)
             let path = NotchOutline.island(
-                midX: island.midX, frame: frame, notchHeight: anchor.rect.height, leftExtra: extra(frame)
+                midX: island.midX, frame: frame, notchHeight: anchor.rect.height,
+                leftExtra: wings.left * closedness(frame), rightExtra: wings.right * closedness(frame)
             )
             return orientedPath(path.copy(using: &shift) ?? path, in: containerLayer)
         }
@@ -813,7 +870,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         let maskPaths: [CGPath] = motion.frames.map { frame in
             orientedPath(
                 NotchOutline.island(
-                    midX: island.width / 2, frame: frame, notchHeight: anchor.rect.height, leftExtra: extra(frame)
+                    midX: island.width / 2, frame: frame, notchHeight: anchor.rect.height,
+                    leftExtra: wings.left * closedness(frame), rightExtra: wings.right * closedness(frame)
                 ),
                 in: hostLayer
             )
@@ -1207,7 +1265,7 @@ final class PanelController: NSObject, NSWindowDelegate {
             // Aim at the new mode's own height now, and tell the fit logic the same,
             // so nothing is left to correct when the spring ends (no second step).
             if notchAnchor != nil {
-                fitWanted = state.mode == .terminal ? nil : chatFitWanted
+                fitWanted = state.mode != .chat ? nil : chatFitWanted
                 notchFitHeight = notchContentHeight(for: state.mode)
             }
             animateFrame(to: normalFrame(), opening: false) { [weak self] in
@@ -1314,7 +1372,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// fits its transcript (the maximum until it has reported one).
     private func notchContentHeight(for mode: PanelMode) -> CGFloat {
         let maximum = expandedHeight
-        let wanted: CGFloat? = mode == .terminal ? nil : chatFitWanted
+        let wanted: CGFloat? = mode != .chat ? nil : chatFitWanted
         return min(max(wanted ?? maximum, Self.notchFitMinHeight), maximum)
     }
 

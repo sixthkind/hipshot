@@ -1,10 +1,12 @@
 import Combine
 import Foundation
 
-/// What the panel body shows: the chat, or the terminal (terminal mode).
+/// What the panel body shows: the chat, the terminal (terminal mode), or the
+/// coding agents' usage (agents mode).
 enum PanelMode: Equatable {
     case chat
     case terminal
+    case agents
 }
 
 /// Shared UI state between the panel controller (AppKit) and the chat view (SwiftUI).
@@ -21,9 +23,31 @@ final class PanelState: ObservableObject {
     /// read the state back use `modeChanged`, which fires AFTER the change
     /// lands: a @Published projection fires before it.
     @Published var mode: PanelMode = .chat {
-        didSet { if mode != oldValue { modeChanged.send(mode) } }
+        didSet {
+            guard mode != oldValue else { return }
+            if mode == .agents { modeBeforeAgents = oldValue }
+            modeChanged.send(mode)
+        }
     }
     let modeChanged = PassthroughSubject<PanelMode, Never>()
+
+    /// The mode agents mode was entered from, so leaving it goes back there
+    /// (terminal included) rather than always to the chat.
+    private(set) var modeBeforeAgents: PanelMode = .chat
+
+    /// The agents view's mode for leaving it: the previous mode, or the chat
+    /// when that was the terminal and terminal mode has since been turned off.
+    var modeAfterAgents: PanelMode {
+        modeBeforeAgents == .terminal && !AppDefaults.terminalEnabled ? .chat : modeBeforeAgents
+    }
+
+    /// ⌘⇧A and the gauge button: into agents mode, or back to where it came from.
+    func toggleAgents() {
+        mode = mode == .agents ? modeAfterAgents : .agents
+    }
+
+    /// Agents mode: the period its cards cover (the band's left pill picks it).
+    @Published var agentPeriod: AgentPeriod = .today
 
     /// Bumped every time the panel is shown or re-focused; the chat view observes
     /// this to move keyboard focus into the input field.

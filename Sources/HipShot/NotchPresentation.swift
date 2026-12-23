@@ -127,15 +127,18 @@ extension NotchOutline {
     /// top edge, centered on `midX`. Its shoulders and corners morph from the
     /// notch's (`frame.shape` 0) to the open panel's (1).
     ///
-    /// `leftExtra` widens the body to the left with its right edge unchanged:
-    /// the closed state that keeps the activity extension beside the notch.
-    static func island(midX: CGFloat, frame: IslandMotion.Frame, notchHeight: CGFloat, leftExtra: CGFloat = 0) -> CGPath {
+    /// `leftExtra` / `rightExtra` widen the body to either side: the closed
+    /// state that keeps the activity indicator's wings beside the notch.
+    static func island(
+        midX: CGFloat, frame: IslandMotion.Frame, notchHeight: CGFloat,
+        leftExtra: CGFloat = 0, rightExtra: CGFloat = 0
+    ) -> CGPath {
         let t = frame.shape
         let closedRadius = min(10, notchHeight / 3)
         return path(
             body: CGRect(
                 x: midX - frame.size.width / 2 - leftExtra, y: 0,
-                width: frame.size.width + leftExtra, height: frame.size.height
+                width: frame.size.width + leftExtra + rightExtra, height: frame.size.height
             ),
             shoulder: 4 + (shoulder - 4) * t,
             radius: closedRadius + (bottomRadius - closedRadius) * t

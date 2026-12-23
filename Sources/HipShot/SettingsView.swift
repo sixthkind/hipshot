@@ -6,7 +6,7 @@ import ServiceManagement
 /// System Settings-style window: toolbar tabs over a grouped form per tab.
 struct SettingsView: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case general, providers, commands, shortcuts, terminal
+        case general, providers, commands, shortcuts, terminal, agents
 
         var id: String { rawValue }
         var label: String {
@@ -16,6 +16,7 @@ struct SettingsView: View {
             case .commands: "Commands"
             case .shortcuts: "Shortcuts"
             case .terminal: "Terminal"
+            case .agents: "Agents"
             }
         }
         var icon: String {
@@ -25,6 +26,7 @@ struct SettingsView: View {
             case .commands: "slash.circle"
             case .shortcuts: "keyboard"
             case .terminal: "terminal"
+            case .agents: "gauge.with.dots.needle.33percent"
             }
         }
     }
@@ -106,6 +108,7 @@ struct SettingsView: View {
                 case .commands: commandsTab
                 case .shortcuts: shortcutsTab
                 case .terminal: terminalTab
+                case .agents: AgentsSettingsTab()
                 }
             }
             .formStyle(.grouped)
@@ -1408,7 +1411,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                ForEach([AppShortcut.toggleTerminal, .previousTab, .nextTab]) { item in
+                ForEach([AppShortcut.toggleTerminal, .toggleAgents, .previousTab, .nextTab]) { item in
                     ShortcutRecorder(item: item)
                 }
             } header: {

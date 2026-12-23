@@ -27,6 +27,37 @@ if CommandLine.arguments.contains("--unregister-login-item") {
     exit(0)
 }
 
+// Agents monitor, headless: one full read of the coding-agent logs (or the
+// folders in HIPSHOT_AGENT_ROOTS), then totals, limits and live turns.
+if CommandLine.arguments.contains("--smoke-agents") {
+    let started = Date()
+    let snapshot = AgentMonitor.smokeSnapshot()
+    print(String(format: "agents: read in %.2fs; present: %@", Date().timeIntervalSince(started),
+                 snapshot.kindsPresent.sorted().map(\.rawValue).joined(separator: ", ")))
+    for period in AgentPeriod.allCases {
+        guard let summary = snapshot.periods[period] else { continue }
+        print("\(period.label): \(AgentFormat.cost(summary.total.cost, partial: summary.total.unpriced)) · "
+              + "\(AgentFormat.tokens(summary.total.tokens.total)) tokens · \(summary.total.responses) responses")
+        for kind in AgentKind.allCases {
+            guard let t = summary.byKind[kind] else { continue }
+            print("  \(kind.displayName): \(AgentFormat.cost(t.cost, partial: t.unpriced)) · "
+                  + "in \(t.tokens.input) cw \(t.tokens.cacheWrite) cr \(t.tokens.cacheRead) out \(t.tokens.written)")
+        }
+        for row in summary.models { print("  model \(row.name): \(AgentFormat.cost(row.totals.cost, partial: row.totals.unpriced))") }
+    }
+    for (kind, limits) in snapshot.limits.sorted(by: { $0.key < $1.key }) {
+        let windows = limits.windows.map { w in
+            "\(w.label) \(Int(w.usedPercent))%" + (w.resetsAt.map { " (resets in \(AgentFormat.countdown(to: $0)))" } ?? "")
+        }
+        print("limits \(kind.rawValue)\(limits.plan.map { " [\($0)]" } ?? ""): \(windows.joined(separator: ", "))")
+    }
+    for turn in snapshot.live {
+        print("live \(turn.kind.rawValue) \(turn.project) \(turn.model) for \(AgentFormat.elapsed(Date().timeIntervalSince(turn.started))) "
+              + "· \(AgentFormat.tokens(turn.tokens.written)) written · \(turn.cost.map { AgentFormat.cost($0) } ?? "?")")
+    }
+    exit(0)
+}
+
 // Headless streaming checks (no UI):
 //   HIPSHOT_API_KEY=… .build/debug/HipShot --smoke          plain streaming
 //   HIPSHOT_API_KEY=… .build/debug/HipShot --smoke-search   agentic loop w/ DuckDuckGo
@@ -3535,6 +3566,262 @@ if CommandLine.arguments.contains("--smoke-separate-sizes") {
 
 // Chat <-> terminal toggled quickly on an empty chat: terminal mode must end at
 // the full terminal size, however the toggles are timed against the resize.
+// The coding-agent monitor, notch indicator and Agents page, entirely
+// offscreen: no AppDelegate, no panel, no window is ever ordered on screen
+// (this runs on a machine someone is using). Fake Claude Code and Codex logs
+// in a temp folder; the indicator draws into a bare layer; the SwiftUI views
+// render through ImageRenderer. PNGs land in $HIPSHOT_SMOKE_OUT (default: temp).
+if CommandLine.arguments.contains("--smoke-agents-render") {
+    let root = FileManager.default.temporaryDirectory.appending(path: "hipshot-agent-smoke-\(UUID().uuidString.prefix(6))")
+    let claudeDir = root.appending(path: "claude/projects/-tmp-demo")
+    let codexDir = root.appending(path: "codex/sessions/2026/12/22")
+    for dir in [claudeDir, codexDir] { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+    let sid = UUID().uuidString.lowercased()
+    let claudeLog = claudeDir.appending(path: "\(sid).jsonl")
+    let codexLog = codexDir.appending(path: "rollout-2026-12-22T00-00-00-\(UUID().uuidString).jsonl")
+    AgentEngine.rootsOverride = "claude=\(root.appending(path: "claude/projects").path),codex=\(root.appending(path: "codex/sessions").path)"
+    AgentEngine.limitsDisabled = true
+    // Our own registry and process table, never the real ones.
+    let sessionsDir = root.appending(path: "claude/sessions")
+    try? FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+    AgentEngine.claudeSessionsDirOverride = sessionsDir
+    AgentEngine.claudeIdleSettle = 1
+    AgentProcesses.override = []
+    func registry(_ status: String, at date: Date = Date()) {
+        let entry: [String: Any] = ["pid": Int(getpid()), "sessionId": sid, "status": status,
+                                    "statusUpdatedAt": Int(date.timeIntervalSince1970 * 1000)]
+        try? JSONSerialization.data(withJSONObject: entry).write(to: sessionsDir.appending(path: "\(getpid()).json"))
+    }
+    registry("busy")
+    let out = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HIPSHOT_SMOKE_OUT"] ?? NSTemporaryDirectory())
+    func write(_ url: URL, _ lines: [[String: Any]]) {
+        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+        guard let handle = try? FileHandle(forWritingTo: url) else { return }
+        handle.seekToEndOfFile()
+        for line in lines {
+            var data = try! JSONSerialization.data(withJSONObject: line)
+            data.append(0x0A)
+            handle.write(data)
+        }
+        try? handle.close()
+    }
+    func stamp(_ date: Date = Date()) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: date)
+    }
+    var responses = 0
+    func claudeRespond(final: Bool) {
+        responses += 1
+        write(claudeLog, [["type": "assistant", "isSidechain": false, "timestamp": stamp(), "sessionId": sid, "cwd": "/tmp/demo",
+                           "requestId": "r\(responses)",
+                           "message": ["id": "m\(responses)", "role": "assistant", "model": "claude-opus-5-5",
+                                       "stop_reason": final ? "end_turn" : "tool_use",
+                                       "usage": ["input_tokens": 3, "cache_creation_input_tokens": 1200,
+                                                 "cache_read_input_tokens": 24000, "output_tokens": 400]]]])
+    }
+    func codexLine(_ type: String, _ payload: [String: Any]) {
+        write(codexLog, [["timestamp": stamp(), "type": type, "payload": payload]])
+    }
+    let now = Date().timeIntervalSince1970
+    // Earlier days, for the four-week squares: one finished response each.
+    for (daysAgo, tokens) in [(1, 8000), (2, 30000), (4, 3000), (6, 60000), (9, 12000), (13, 45000), (20, 5000), (26, 20000)] {
+        let day = Date().addingTimeInterval(-Double(daysAgo) * 86400)
+        write(claudeLog, [["type": "assistant", "isSidechain": false, "timestamp": stamp(day), "sessionId": sid, "cwd": "/tmp/demo",
+                           "requestId": "h\(daysAgo)",
+                           "message": ["id": "hist\(daysAgo)", "role": "assistant", "model": "claude-opus-5-5", "stop_reason": "end_turn",
+                                       "usage": ["input_tokens": 3, "cache_creation_input_tokens": tokens,
+                                                 "cache_read_input_tokens": tokens * 4, "output_tokens": tokens / 10]]]])
+    }
+    // Earlier today: a finished Claude turn, so the page has history.
+    write(claudeLog, [["type": "user", "isSidechain": false, "isMeta": false, "timestamp": stamp(Date().addingTimeInterval(-60)),
+                       "sessionId": sid, "cwd": "/tmp/demo", "message": ["role": "user", "content": "go"]]])
+    claudeRespond(final: false)
+
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        smokeWatchdog(40)
+        let defaults = UserDefaults.standard
+        let keys = [AgentMonitor.enabledKey, AgentIndicator.enabledKey, AgentIndicatorReading.key]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defaults.set(true, forKey: AgentMonitor.enabledKey)
+        defaults.set(true, forKey: AgentIndicator.enabledKey)
+        defaults.set(AgentIndicatorReading.elapsed.rawValue, forKey: AgentIndicatorReading.key)
+        func restore() {
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+            try? FileManager.default.removeItem(at: root)
+        }
+        var failures: [String] = []
+        func check(_ ok: Bool, _ law: String) {
+            print("\(ok ? "ok  " : "FAIL") \(law)")
+            if !ok { failures.append(law) }
+        }
+        func finish() {
+            restore()
+            print(failures.isEmpty ? "PASS" : "FAIL: \(failures.joined(separator: "; "))")
+            exit(failures.isEmpty ? 0 : 1)
+        }
+        /// Polls the main run loop until `condition`, or gives up after `limit`.
+        @MainActor func wait(_ limit: TimeInterval, until condition: @escaping @MainActor () -> Bool, then next: @escaping @MainActor (Bool) -> Void) {
+            let deadline = Date().addingTimeInterval(limit)
+            @MainActor func poll() {
+                if condition() { return next(true) }
+                if Date() > deadline { return next(false) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { MainActor.assumeIsolated(poll) }
+            }
+            poll()
+        }
+        @MainActor func render<V: View>(_ view: V, _ name: String, width: CGFloat, height: CGFloat) {
+            let renderer = ImageRenderer(content: view
+                .frame(width: width, height: height)
+                .background(Color.black)
+                .environment(\.islandStyle, true)
+                .environment(\.colorScheme, .dark))
+            renderer.scale = 2
+            guard let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+                return check(false, "render \(name)")
+            }
+            try? png.write(to: out.appending(path: name))
+        }
+        /// For views ImageRenderer leaves blank (ScrollView, Charts): a hosting
+        /// view that is never put in a window, drawn into a bitmap.
+        @MainActor func renderHosted<V: View>(_ view: V, _ name: String, width: CGFloat, height: CGFloat, island: Bool = true, dark: Bool = true) {
+            let host = NSHostingView(rootView: view
+                .frame(width: width, height: height)
+                .background(island ? Color.black : dark ? Color(white: 0.16) : Color(white: 0.93))
+                .environment(\.islandStyle, island)
+                .environment(\.colorScheme, dark ? .dark : .light))
+            host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+            host.layoutSubtreeIfNeeded()
+            // Let SwiftUI settle (GeometryReader, the chart) before drawing.
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return check(false, "render \(name)") }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: out.appending(path: name))
+        }
+        let monitor = AgentMonitor.shared
+        let notch = NotchAnchor(rect: CGRect(x: 640, y: 924, width: 185, height: 32), isPhysical: true)
+
+        for kind in AgentKind.allCases {
+            check(NSImage(systemSymbolName: kind.symbol, accessibilityDescription: nil) != nil, "\(kind.shortName)'s symbol \(kind.symbol) exists")
+        }
+        // Indicator laws that need no monitor.
+        let indicator = NotchActivityIndicator(offscreen: true)
+        indicator.update(anchor: notch, chat: false, live: [])
+        check(!indicator.isShown, "nothing working: no indicator")
+        indicator.update(anchor: notch, chat: true, live: [])
+        check(indicator.isShown && indicator.wings == .init(left: 30, right: 0), "chat only: a 30pt left wing, no right wing (\(indicator.wings))")
+        indicator.smokeRender(to: out.appending(path: "indicator-chat.png"))
+        indicator.update(anchor: NotchAnchor(rect: notch.rect, isPhysical: false), chat: true, live: [])
+        check(!indicator.isShown, "no physical notch: never drawn")
+
+        monitor.smokeStart(kinds: [.claude, .codex])
+        wait(10, until: { monitor.snapshot.live.contains { $0.kind == .claude } }) { ok in
+            check(ok, "the monitor sees the live Claude turn")
+            let one = monitor.snapshot.live
+            indicator.update(anchor: notch, chat: false, live: one)
+            let w = indicator.wings
+            check(indicator.isShown && w.left == w.right && (44...80).contains(w.left), "one agent: equal wings within 44–80 (\(w.left), \(w.right))")
+            indicator.smokeRender(to: out.appending(path: "indicator-claude.png"))
+
+            // Codex starts a turn too.
+            codexLine("session_meta", ["id": "codex-smoke", "cwd": "/tmp/other"])
+            codexLine("turn_context", ["model": "gpt-6-sol", "cwd": "/tmp/other"])
+            codexLine("event_msg", ["type": "task_started", "started_at": Int(now)])
+            codexLine("token_usage_record", ["response_id": "resp1",
+                      "usage": ["input_tokens": 9000, "cached_input_tokens": 8000, "cache_write_input_tokens": 0, "output_tokens": 220]])
+            codexLine("event_msg", ["type": "token_count", "rate_limits": ["limit_id": "codex",
+                      "primary": ["used_percent": 42.0, "window_minutes": 300, "resets_at": Int(now) + 3 * 3600],
+                      "secondary": ["used_percent": 81.0, "window_minutes": 43200, "resets_at": Int(now) + 4 * 86400],
+                      "plan_type": "plus"]])
+            claudeRespond(final: false)
+            wait(10, until: { Set(monitor.snapshot.live.map(\.kind)) == [.claude, .codex] }) { ok in
+                let live = monitor.snapshot.live
+                check(ok, "both turns live: \(live.map(\.kind.rawValue).sorted())")
+                if let earliest = live.map(\.started).min() {
+                    let reading = AgentIndicator.reading(live, mode: .elapsed, now: Date())
+                    check(reading == AgentFormat.elapsed(Date().timeIntervalSince(earliest)), "the timer counts from the earliest turn (\(reading))")
+                }
+                indicator.update(anchor: notch, chat: false, live: live)
+                let w = indicator.wings
+                check(w.left == w.right && (44...80).contains(w.left), "two agents: equal wings within 44–80 (\(w.left))")
+                indicator.smokeRender(to: out.appending(path: "indicator-two.png"))
+                indicator.update(anchor: notch, chat: true, live: live)
+                check(indicator.wings.left >= w.left, "chat dot + agents: the left wing makes room (\(indicator.wings.left))")
+                indicator.smokeRender(to: out.appending(path: "indicator-chat-agents.png"))
+                check(monitor.snapshot.limits[.codex] != nil, "Codex plan limits read from its log")
+
+                // The SwiftUI side, offscreen.
+                render(HStack(spacing: 0) {
+                    NotchAgentGlyphs()
+                    Color.clear.frame(width: 185)
+                    NotchAgentReading()
+                    Spacer()
+                }.padding(.horizontal, 60), "band.png", width: 520, height: 32)
+                renderHosted(AgentsModeView(period: .constant(.today)).padding(12), "page-today.png", width: 600, height: 760)
+                renderHosted(AgentsModeView(period: .constant(.month)).padding(12), "page-month.png", width: 600, height: 760)
+                renderHosted(AgentsModeView(period: .constant(.today)).padding(12), "page-narrow.png", width: 420, height: 900)
+                renderHosted(AgentsModeView(period: .constant(.today)).padding(12), "page-window-dark.png", width: 600, height: 760, island: false)
+                renderHosted(AgentsModeView(period: .constant(.today)).padding(12), "page-window-light.png", width: 600, height: 760, island: false, dark: false)
+
+                // Both turns end.
+                claudeRespond(final: true)
+                codexLine("event_msg", ["type": "task_complete"])
+                wait(10, until: { monitor.snapshot.live.isEmpty }) { ok in
+                    check(ok, "the turns ended: nothing live")
+                    indicator.update(anchor: notch, chat: false, live: monitor.snapshot.live)
+                    check(!indicator.isShown, "the turns ended: the wings draw in")
+
+                    // (a) /compact: the summary it writes is not a prompt.
+                    registry("idle", at: Date().addingTimeInterval(-2))
+                    func user(_ content: Any, _ extra: [String: Any] = [:]) {
+                        var line: [String: Any] = ["type": "user", "isSidechain": false, "timestamp": stamp(),
+                                                   "sessionId": sid, "cwd": "/tmp/demo",
+                                                   "message": ["role": "user", "content": content]]
+                        line.merge(extra) { $1 }
+                        write(claudeLog, [line])
+                    }
+                    user("<command-name>/compact</command-name>")
+                    user("This session is being continued from a previous conversation…", ["isCompactSummary": true, "isVisibleInTranscriptOnly": true])
+                    user("<local-command-stdout>Compacted</local-command-stdout>")
+                    user("<bash-input>ls</bash-input>")
+                    wait(4, until: { !monitor.snapshot.live.isEmpty }) { appeared in
+                        check(!appeared, "/compact and `!` commands never show as working")
+
+                        // (b) Claude says idle before the last line lands.
+                        registry("idle", at: Date().addingTimeInterval(-2))
+                        user("one more thing")
+                        claudeRespond(final: false)
+                        wait(5, until: { !monitor.snapshot.live.isEmpty }) { _ in
+                        wait(8, until: { monitor.snapshot.live.isEmpty }) { ok in
+                            check(ok, "registry idle from before the last line: the turn still closes")
+
+                            // (c) Codex killed mid-turn: no end, no Codex process.
+                            AgentEngine.codexOrphanQuiet = 2
+                            codexLine("event_msg", ["type": "task_started", "started_at": Int(Date().timeIntervalSince1970)])
+                            wait(5, until: { monitor.snapshot.live.contains { $0.kind == .codex } }) { seen in
+                                check(seen, "a new Codex turn shows as working")
+                                wait(10, until: { monitor.snapshot.live.isEmpty }) { ok in
+                                    check(ok, "Codex turn with no process left: closes after its quiet window \(monitor.snapshot.live.map { "\($0.kind)" })")
+                                    finish()
+                                }
+                            }
+                        }
+                        }
+                    }
+                }
+            }
+        }
+        app.run()
+    }
+}
+
 if CommandLine.arguments.contains("--smoke-mode-toggle") {
     let launchDelegate = MainActor.assumeIsolated { AppDelegate() }
     MainActor.assumeIsolated {

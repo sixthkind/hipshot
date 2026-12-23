@@ -12,7 +12,7 @@ extension KeyboardShortcuts.Name {
 /// so they are never registered with Carbon.
 enum AppShortcut: String, CaseIterable, Identifiable {
     case newChat, history, pin, editor, expand, find, findNext, findPrevious, send
-    case newTab, closeTab, nextProject, toggleTerminal, previousTab, nextTab
+    case newTab, closeTab, nextProject, toggleTerminal, toggleAgents, previousTab, nextTab
     case selector
     case copyResponse, editPrompt, retry
 
@@ -35,6 +35,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .closeTab: return .init(.w, modifiers: cmd)
         case .nextProject: return .init(.b, modifiers: cmd)
         case .toggleTerminal: return .init(.t, modifiers: [.command, .shift])
+        case .toggleAgents: return .init(.a, modifiers: [.command, .shift])
         case .previousTab: return .init(.leftBracket, modifiers: cmd)
         case .nextTab: return .init(.rightBracket, modifiers: cmd)
         case .selector: return .init(.m, modifiers: cmd)
@@ -92,6 +93,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .closeTab: "Close terminal tab"
         case .nextProject: "Change projects"
         case .toggleTerminal: "Switch chat / terminal"
+        case .toggleAgents: "Show / hide coding agents"
         case .previousTab: "Previous tab / chat"
         case .nextTab: "Next tab / chat"
         case .selector: "Model / project selector"
