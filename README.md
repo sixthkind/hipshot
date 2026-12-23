@@ -27,9 +27,18 @@ Tabs are grouped into **projects**: the selector at the top left (where the mode
 
 There's status indicator in your notch, so you can monitor your little bots, and know when they need some attention.
 
+## Monitor
+
+Monitor with the agents window. It shows all your agents, their current status, as well as API costs and usage for subscriptions.
+
+<p align="center"><img src="Resources/screenshot4.png" width="720" alt="HipShot agent monitor"></p>
+
+It taps harness CLI info directly, so it is always accurate. It also displays live monitoring from harnesses when used in other apps. You can see activity directly in the notch.
+
+<p align="center"><img src="Resources/screenshot5.png" width="720" alt="HipShot agent notch"></p>
 
 ## Panel
-You can also choose to have a floating panel instead of working in your macbook's giant forehead. I don't know why you'd want to, but it's there if you do.
+You can also choose to have a floating panel instead of working in your macbook's giant forehead. I don't know why you'd want to do that, but it's there if you do.
 
 <p align="center"><img src="Resources/screenshot3.png" width="720" alt="HipShot panel over a desktop"></p>
 
