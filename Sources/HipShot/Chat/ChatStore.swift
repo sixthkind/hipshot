@@ -42,8 +42,17 @@ final class ChatStore: ObservableObject {
     @Published private(set) var recent: [ConversationMeta] = []
     private(set) var conversationID = UUID() {
         // A new identity (new chat, fork, deletion) has nothing on disk yet.
-        didSet { savedMessages = [] }
+        didSet {
+            savedMessages = []
+            awaitingResend = false
+        }
     }
+    /// The last prompt was taken back for editing and nothing has been sent
+    /// since. Edit and Retry are off meanwhile: with that turn gone, the one
+    /// before it is now last, and repeating ⌘E would eat the whole conversation
+    /// a turn at a time. Saved with the conversation, so leaving it and coming
+    /// back doesn't lift the lock.
+    @Published private(set) var awaitingResend = false
     /// The messages as last written to disk, or as loaded. `persist()` skips
     /// an unchanged conversation: re-saving would re-date it and move it to
     /// the top of history just for having been looked at, which is what made
@@ -168,6 +177,7 @@ final class ChatStore: ObservableObject {
         restoreTick += 1
         conversationID = loaded.conversation.id
         messages = loaded.messages
+        awaitingResend = loaded.conversation.awaitingResend ?? false
         if loaded.missingParent {
             // Broken chain: continue as a standalone conversation, and say so.
             forkParentID = nil
@@ -237,6 +247,7 @@ final class ChatStore: ObservableObject {
             let name = String(body.prefix { !$0.isWhitespace })
             let input = String(body.dropFirst(name.count)).trimmingCharacters(in: .whitespaces)
             guard let shortcut = shortcutStore.match(name: name) else {
+                awaitingResend = false
                 messages.append(ChatMessage(role: .user, text: text))
                 sendTick += 1
                 messages.append(ChatMessage(
@@ -249,6 +260,7 @@ final class ChatStore: ObservableObject {
             wireText = shortcut.expand(input: input)
         }
 
+        awaitingResend = false
         messages.append(ChatMessage(role: .user, text: text, wireText: wireText, attachments: attachments))
         sendTick += 1
 
@@ -795,13 +807,14 @@ final class ChatStore: ObservableObject {
 
     // MARK: - Re-running the last turn
 
-    /// The last user message, if there is one and nothing is in flight — the
-    /// turn both Retry and Edit act on. Only the LAST turn is re-runnable on
+    /// The last user message, if there is one, nothing is in flight and no
+    /// earlier edit is still waiting to be sent (`awaitingResend`) — the turn
+    /// both Retry and Edit act on. Only the LAST turn is re-runnable on
     /// purpose: re-running an earlier one would silently discard every message
     /// after it, and the non-destructive way to revisit an earlier point in a
     /// conversation already exists (Fork).
     private var lastUserIndex: Int? {
-        guard !isStreaming else { return nil }
+        guard !isStreaming, !awaitingResend else { return nil }
         return messages.lastIndex { $0.role == .user }
     }
 
@@ -814,7 +827,7 @@ final class ChatStore: ObservableObject {
     /// Retry IS Edit-without-the-editing, so it goes through the same take —
     /// one place has to keep the truncate-before-resend order right.
     func retryLastTurn() {
-        guard let prompt = takeLastUserMessageForEditing() else { return }
+        guard let prompt = takeLastTurn(lock: false) else { return }
         // The display text, not `wireText`: send() re-expands a slash command
         // from it, so a retry of "/explain foo" resolves against the CURRENT
         // template rather than freezing the one that ran the first time.
@@ -823,10 +836,17 @@ final class ChatStore: ObservableObject {
 
     /// Pull the last user message back out of the transcript for editing,
     /// dropping it and its reply. The caller owns putting it in the composer;
-    /// nothing is re-sent until the user sends it.
+    /// nothing is re-sent until the user sends it, and until then no other
+    /// turn can be taken or retried.
     func takeLastUserMessageForEditing() -> (text: String, attachments: [Attachment])? {
+        takeLastTurn(lock: true)
+    }
+
+    /// Cuts the last turn off the transcript and returns its prompt.
+    private func takeLastTurn(lock: Bool) -> (text: String, attachments: [Attachment])? {
         guard let index = lastUserIndex else { return nil }
         let prompt = messages[index]
+        awaitingResend = lock // before the cut, which saves the conversation
         truncate(to: index)
         return (prompt.text, prompt.attachments)
     }
@@ -951,7 +971,8 @@ final class ChatStore: ObservableObject {
             updatedAt: Date(),
             messages: Array(messages.dropFirst(sharedPrefixCount)),
             parentID: forkParentID,
-            forkMessageID: forkMessageID
+            forkMessageID: forkMessageID,
+            awaitingResend: awaitingResend ? true : nil
         )
         ConversationStore.save(conversation)
         savedMessages = messages

@@ -63,6 +63,65 @@ enum AppDefaults {
     }
 }
 
+/// The text sizes ⌘+ / ⌘− step: one for the chat (transcript and composer), one
+/// for terminals. Kept apart because they are read differently: a terminal at a
+/// comfortable size is no sign the chat should change too.
+enum TextSize {
+    /// The chat's sizes: the notches of Settings › General › Text size, which
+    /// ⌘+ / ⌘− step through as well, so the slider always sits on one.
+    static let chatSizes: [Double] = [11, 13, 15, 17, 20, 24]
+    /// Terminals go point by point: their column count follows the size.
+    static let terminalRange: ClosedRange<Double> = 9...24
+
+    static let chatKey = "chatFontSize"
+    static let chatDefault = 13.0
+    static let terminalKey = "terminalFontSize"
+    static let terminalDefault = 12.0
+
+    static var terminal: Double {
+        let size = UserDefaults.standard.double(forKey: terminalKey)
+        return size > 0 ? min(max(size, terminalRange.lowerBound), terminalRange.upperBound) : terminalDefault
+    }
+
+    /// The notch nearest a stored size.
+    static func chatNotch(_ size: Double) -> Int {
+        chatSizes.indices.min { abs(chatSizes[$0] - size) < abs(chatSizes[$1] - size) } ?? 0
+    }
+
+    /// Every chat font is its designed size times this, so captions, code and
+    /// headings keep their proportions to the body text.
+    static func chatScale(_ size: Double) -> CGFloat {
+        CGFloat(chatSizes[chatNotch(size)] / chatDefault)
+    }
+
+    static func stepChat(by delta: Int) {
+        let stored = UserDefaults.standard.double(forKey: chatKey)
+        let next = chatNotch(stored > 0 ? stored : chatDefault) + delta
+        guard chatSizes.indices.contains(next) else { return }
+        UserDefaults.standard.set(chatSizes[next], forKey: chatKey)
+    }
+
+    static func stepTerminal(by delta: Int) {
+        let next = terminal + Double(delta)
+        guard terminalRange.contains(next) else { return }
+        UserDefaults.standard.set(next, forKey: terminalKey)
+        TerminalSessionStore.shared.applyFontSize()
+    }
+}
+
+private struct ChatScaleKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1
+}
+
+extension EnvironmentValues {
+    /// `TextSize.chatScale`, set once by ChatView. An environment value rather
+    /// than a parameter: it reaches rows through their Equatable gate.
+    var chatScale: CGFloat {
+        get { self[ChatScaleKey.self] }
+        set { self[ChatScaleKey.self] = newValue }
+    }
+}
+
 /// How long the panel must stay closed before the next open starts a new chat
 /// (Settings › General › New Chat). The raw value is seconds: 0 = every open,
 /// -1 = never, so the stored preference is a plain Int.

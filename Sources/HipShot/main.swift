@@ -765,6 +765,11 @@ if let flag = CommandLine.arguments.firstIndex(of: "--smoke-codex-app-server-bac
 
 // Conversation persistence round-trip check (no network, no UI).
 if CommandLine.arguments.contains("--smoke-persist") {
+    // Never the real history: listRecent() prunes beyond maxStored, so the chats
+    // saved here would push the user's oldest ones out for good.
+    let scratch = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hipshot-persist-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+    ConversationStore.overrideDirectory = scratch
     let conversation = Conversation(
         id: UUID(),
         title: "Persistence test",
@@ -802,6 +807,7 @@ if CommandLine.arguments.contains("--smoke-persist") {
     let materialized = ConversationStore.load(id: child.id)
     print("afterParentDelete standalone=\(materialized?.parentID == nil) messages=\(materialized?.messages.count ?? -1)")
     ConversationStore.delete(id: child.id)
+    try? FileManager.default.removeItem(at: scratch)
     exit(0)
 }
 
@@ -858,6 +864,47 @@ if CommandLine.arguments.contains("--smoke-rerun") {
         log.check("edit removes the stored file too", ConversationStore.load(id: conversationID) == nil)
         log.check("nothing left to re-run", !store.canRerunLastTurn)
         log.check("edit on an empty transcript is a no-op", store.takeLastUserMessageForEditing() == nil)
+
+        // One edit per send: with the last turn taken, the one before it must not
+        // become the next to go, or repeating ⌘E eats the whole conversation.
+        @MainActor func prompts(_ store: ChatStore) -> [String] { store.messages.filter { $0.role == .user }.map(\.text) }
+        store.newChat()
+        ["q1", "q2", "q3"].forEach { store.send($0) }
+        let lockedID = store.conversationID
+        log.check("first edit takes the latest prompt",
+                  store.takeLastUserMessageForEditing()?.text == "q3" && prompts(store) == ["q1", "q2"],
+                  "users=\(prompts(store))")
+        let kept = store.messages
+        for _ in 0..<5 { _ = store.takeLastUserMessageForEditing(); store.retryLastTurn() }
+        log.check("further edits and retries change nothing", store.messages == kept, "users=\(prompts(store))")
+        log.check("edit and retry are off while locked", !store.canRerunLastTurn)
+        store.send("   ")
+        log.check("a blank send does not unlock", !store.canRerunLastTurn && store.messages == kept)
+        store.newChat()
+        store.send("elsewhere")
+        log.check("another chat is not locked", store.canRerunLastTurn)
+        store.loadConversation(lockedID)
+        log.check("the lock survives switching chats", store.conversationID == lockedID && !store.canRerunLastTurn)
+        let relaunched = ChatStore(providerStore: ProviderStore(), shortcutStore: ShortcutStore())
+        if relaunched.conversationID != lockedID { relaunched.loadConversation(lockedID) }
+        log.check("the lock survives a relaunch",
+                  relaunched.conversationID == lockedID && !relaunched.canRerunLastTurn)
+        store.send("q3 edited")
+        log.check("sending unlocks", store.canRerunLastTurn && prompts(store) == ["q1", "q2", "q3 edited"],
+                  "users=\(prompts(store))")
+        log.check("sending unlocks on disk too", ConversationStore.load(id: lockedID)?.awaitingResend == nil)
+        store.retryLastTurn()
+        store.retryLastTurn()
+        log.check("retry alone never locks", store.canRerunLastTurn && prompts(store) == ["q1", "q2", "q3 edited"],
+                  "users=\(prompts(store))")
+        log.check("the next edit works once more",
+                  store.takeLastUserMessageForEditing()?.text == "q3 edited"
+                      && store.takeLastUserMessageForEditing() == nil)
+        let legacy = #"{"id":"\#(UUID().uuidString)","title":"t","updatedAt":"2026-01-01T00:00:00Z","messages":[]}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try? decoder.decode(Conversation.self, from: Data(legacy.utf8))
+        log.check("older chat files still load, unlocked", decoded != nil && decoded?.awaitingResend == nil)
 
         // ↑ recall's storage: newest first, deduplicated, capped.
         let savedHistory = PromptHistory.entries

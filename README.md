@@ -134,6 +134,7 @@ Defaults are below, grouped as in Settings › Shortcuts, where all of them exce
 | ⌘M | model selector, or the project selector in terminal mode (↑/↓ move, ←/→ switch between provider, model and effort columns, ↩ pick) |
 | ⌘P | pin the panel on top |
 | ⌘F | expand the panel to a large part of the screen, and back (a bigger window, not macOS full screen; the choice is remembered until you turn it off) |
+| ⌘+ / ⌘− | bigger / smaller text (chat and terminal sizes are kept separately; the chat's is also in Settings › General) |
 | Esc | hide the panel |
 | ⌘, | Settings |
 
@@ -154,7 +155,7 @@ Defaults are below, grouped as in Settings › Shortcuts, where all of them exce
 | ↑ / ↓ | recall prompts you've sent (empty composer only) |
 | ⌘D | large draft editor |
 | ⌘C | copy the latest response (when nothing is selected; with a selection it's the usual Copy) |
-| ⌘E | edit your last prompt (puts it back in the composer) |
+| ⌘E | edit your last prompt (puts it back in the composer; earlier prompts stay locked, and ⌘E and ⌘R come back once you send) |
 | ⌘R | retry the latest response |
 | ⇧⌘F | find in chat (⌘G / ⇧⌘G or ↑/↓ to step, Esc to close) |
 
@@ -207,7 +208,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Status
 
-Version 0.2.5 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
+Version 0.2.6 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
 
 ---
 

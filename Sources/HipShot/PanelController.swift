@@ -323,6 +323,15 @@ final class PanelController: NSObject, NSWindowDelegate {
                 // No focusBump: copying leaves focus where it is.
                 self.state.copyResponseRequest += 1
                 return true
+            case .biggerText, .smallerText:
+                let delta = shortcut == .biggerText ? 1 : -1
+                switch self.state.mode {
+                case .chat: TextSize.stepChat(by: delta)
+                case .terminal: TextSize.stepTerminal(by: delta)
+                case .agents: return false
+                }
+                // No focusBump: resizing leaves focus where it is.
+                return true
             case .editPrompt, .retry:
                 // Same gate as the buttons (they ride the last row), and not
                 // mid-reply: the keys then fall through as if unbound.

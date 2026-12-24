@@ -134,6 +134,11 @@ final class TerminalSessionStore: ObservableObject {
         if projects[p].sessions.isEmpty { removeProject(at: p) }
     }
 
+    /// Every open terminal, hidden tabs included, takes a changed font size.
+    func applyFontSize() {
+        allSessions.forEach { $0.applyFontSize() }
+    }
+
     func terminateAll() {
         allSessions.forEach { $0.terminate() }
     }

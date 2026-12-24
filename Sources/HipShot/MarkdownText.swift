@@ -173,8 +173,8 @@ enum MarkdownRenderer {
 
     /// A table cell's rendered text (inline markdown only). Lives here so search
     /// and rendering measure the same string.
-    static func tableCell(_ text: String, bold: Bool = false) -> NSAttributedString {
-        let font = bold ? NSFont.boldSystemFont(ofSize: 12) : NSFont.systemFont(ofSize: 12)
+    static func tableCell(_ text: String, bold: Bool = false, scale: CGFloat = 1) -> NSAttributedString {
+        let font = bold ? NSFont.boldSystemFont(ofSize: 12 * scale) : NSFont.systemFont(ofSize: 12 * scale)
         guard let parsed = try? AttributedString(
             markdown: text,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -211,13 +211,13 @@ enum MarkdownRenderer {
         NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua ? "l" : "d"
     }
 
-    static func attributedProse(_ markdown: String, caret: NSColor? = nil) -> NSAttributedString {
-        let base = cached(proseCache, markdown) { buildProse(markdown) }
+    static func attributedProse(_ markdown: String, caret: NSColor? = nil, scale: CGFloat = 1) -> NSAttributedString {
+        let base = cached(proseCache, markdown, scale) { buildProse(markdown, scale: scale) }
         guard let caret else { return base }
         let withCaret = NSMutableAttributedString(attributedString: base)
         withCaret.append(NSAttributedString(string: "▍", attributes: [
             .foregroundColor: caret,
-            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize * scale),
         ]))
         return withCaret
     }
@@ -244,9 +244,9 @@ enum MarkdownRenderer {
     /// and the tail of the thinking is silently clipped. Subordination comes
     /// from the secondary color, the indent rule, and being collapsed by
     /// default; none of those touch metrics.
-    static func attributedReasoning(_ markdown: String) -> NSAttributedString {
-        cached(reasoningCache, markdown) {
-            let result = NSMutableAttributedString(attributedString: buildProse(markdown))
+    static func attributedReasoning(_ markdown: String, scale: CGFloat = 1) -> NSAttributedString {
+        cached(reasoningCache, markdown, scale) {
+            let result = NSMutableAttributedString(attributedString: buildProse(markdown, scale: scale))
             result.addAttribute(
                 .foregroundColor, value: NSColor.secondaryLabelColor,
                 range: NSRange(location: 0, length: result.length)
@@ -255,23 +255,27 @@ enum MarkdownRenderer {
         }
     }
 
-    /// Appearance-keyed memoization, shared by the render caches. Keeping them
+    /// Appearance- and text-size-keyed memoization, shared by the render caches. Keeping them
     /// as SEPARATE caches is deliberate: one cache would let streaming churn
     /// evict an open reasoning disclosure's entry, and a rebuilt string is a new
     /// identity — exactly the re-measure the caching exists to avoid.
     private static func cached(
         _ cache: NSCache<NSString, NSAttributedString>,
         _ markdown: String,
+        _ scale: CGFloat,
         build: () -> NSAttributedString
     ) -> NSAttributedString {
-        let key = "\(appearanceKey)|\(markdown)" as NSString
+        let key = "\(appearanceKey)|\(scale)|\(markdown)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
         let built = build()
         cache.setObject(built, forKey: key)
         return built
     }
 
-    private static func buildProse(_ markdown: String) -> NSAttributedString {
+    /// `scale` multiplies the paragraph metrics along with the fonts: spacing
+    /// sized for other fonts looks wrong and used to misreport the height (see
+    /// `attributedReasoning`).
+    private static func buildProse(_ markdown: String, scale: CGFloat) -> NSAttributedString {
         // Inline math is swapped for placeholder tokens before markdown parsing
         // (so the parser can't mangle it), then replaced with rendered attachments.
         var mathParts: [String] = []
@@ -280,14 +284,14 @@ enum MarkdownRenderer {
             (source, mathParts) = extractInlineMath(markdown)
         }
 
-        let baseSize = NSFont.systemFontSize
+        let baseSize = NSFont.systemFontSize * scale
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false,
             interpretedSyntax: .full,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
         guard let parsed = try? AttributedString(markdown: source, options: options) else {
-            return plain(markdown)
+            return plain(markdown, scale: scale)
         }
 
         let result = NSMutableAttributedString()
@@ -337,7 +341,7 @@ enum MarkdownRenderer {
             let inline = run.inlinePresentationIntent ?? []
             let isInlineCode = inline.contains(.code)
             if isCodeBlock || isInlineCode {
-                font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+                font = NSFont.monospacedSystemFont(ofSize: 11.5 * scale, weight: .regular)
             }
             if inline.contains(.stronglyEmphasized) {
                 font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
@@ -347,12 +351,12 @@ enum MarkdownRenderer {
             }
 
             let paragraph = NSMutableParagraphStyle()
-            paragraph.paragraphSpacing = headerLevel > 0 ? 8 : 6
-            paragraph.lineSpacing = 4
+            paragraph.paragraphSpacing = ((headerLevel > 0 ? 8 : 6) * scale).rounded()
+            paragraph.lineSpacing = (4 * scale).rounded()
             if listDepth > 0 {
-                let indent = CGFloat(listDepth - 1) * 16
+                let indent = CGFloat(listDepth - 1) * 16 * scale
                 paragraph.firstLineHeadIndent = indent
-                paragraph.headIndent = indent + 16
+                paragraph.headIndent = indent + 16 * scale
             }
             if isQuote {
                 paragraph.firstLineHeadIndent += 10
@@ -394,16 +398,16 @@ enum MarkdownRenderer {
             result.append(NSAttributedString(string: text, attributes: attributes))
         }
 
-        substituteInlineMath(in: result, parts: mathParts)
-        return result.length > 0 ? result : plain(markdown)
+        substituteInlineMath(in: result, parts: mathParts, scale: scale)
+        return result.length > 0 ? result : plain(markdown, scale: scale)
     }
 
-    static func plain(_ text: String, monospaced: Bool = false, color: NSColor = .labelColor, size: CGFloat? = nil) -> NSAttributedString {
+    static func plain(_ text: String, monospaced: Bool = false, color: NSColor = .labelColor, size: CGFloat? = nil, scale: CGFloat = 1) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = monospaced ? 4 : 3
+        paragraph.lineSpacing = ((monospaced ? 4 : 3) * scale).rounded()
         let font = monospaced
-            ? NSFont.monospacedSystemFont(ofSize: size ?? 11.5, weight: .regular)
-            : NSFont.systemFont(ofSize: size ?? NSFont.systemFontSize)
+            ? NSFont.monospacedSystemFont(ofSize: (size ?? 11.5) * scale, weight: .regular)
+            : NSFont.systemFont(ofSize: (size ?? NSFont.systemFontSize) * scale)
         return NSAttributedString(string: text, attributes: [
             .font: font,
             .foregroundColor: color,
@@ -453,15 +457,15 @@ enum MarkdownRenderer {
         return cache
     }()
 
-    static func highlightedCode(_ code: String, dark: Bool = true) -> NSAttributedString {
-        let key = "\(dark ? "d" : "l")|\(code)" as NSString
+    static func highlightedCode(_ code: String, dark: Bool = true, scale: CGFloat = 1) -> NSAttributedString {
+        let key = "\(dark ? "d" : "l")|\(scale)|\(code)" as NSString
         if let cached = codeCache.object(forKey: key) { return cached }
         let highlighter = dark ? darkHighlighter : lightHighlighter
         let highlighted = NSMutableAttributedString(attributedString: highlighter.highlight(code))
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 4
+        paragraph.lineSpacing = (4 * scale).rounded()
         highlighted.addAttributes([
-            .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular),
+            .font: NSFont.monospacedSystemFont(ofSize: 11.5 * scale, weight: .regular),
             .paragraphStyle: paragraph,
         ], range: NSRange(location: 0, length: highlighted.length))
         codeCache.setObject(highlighted, forKey: key)
@@ -522,13 +526,14 @@ enum MarkdownRenderer {
         return (ordered, parts)
     }
 
-    private static func substituteInlineMath(in result: NSMutableAttributedString, parts: [String]) {
+    private static func substituteInlineMath(in result: NSMutableAttributedString, parts: [String], scale: CGFloat) {
         for (index, latex) in parts.enumerated() {
             let token = "⟦MATH\(index)⟧"
             let range = (result.string as NSString).range(of: token)
             guard range.location != NSNotFound else { continue }
-            let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-            if let image = mathImage(latex, fontSize: NSFont.systemFontSize, display: false) {
+            let size = NSFont.systemFontSize * scale
+            let font = NSFont.systemFont(ofSize: size)
+            if let image = mathImage(latex, fontSize: size, display: false) {
                 let attachment = NSTextAttachment()
                 attachment.image = image
                 attachment.bounds = CGRect(
@@ -561,7 +566,7 @@ struct SelectableText: NSViewRepresentable {
     /// never re-measures the transcript.
     var reveal: TextReveal?
 
-    /// Number of actual CoreText measurements performed (cache misses).
+    /// Number of actual text measurements performed (cache misses).
     /// Read by the --smoke-typing harness; main-thread only.
     nonisolated(unsafe) static var measurementCount = 0
 
@@ -589,7 +594,25 @@ struct SelectableText: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(labelWithAttributedString: displayed)
+        Self.makeField(displayed, wraps: wraps)
+    }
+
+    /// Measured with the kind of field that draws it. `boundingRect` rounds line
+    /// heights and wraps differently: it happens to agree at the default text
+    /// size, but at others it came up short and the last line vanished.
+    private static func measure(_ text: NSAttributedString, wraps: Bool, maxWidth: CGFloat) -> NSSize {
+        let ruler = wraps ? wrappingRuler : singleLineRuler
+        ruler.attributedStringValue = text
+        return ruler.cell?.cellSize(forBounds: NSRect(
+            x: 0, y: 0, width: min(maxWidth, 1_000_000), height: 1_000_000
+        )) ?? .zero
+    }
+
+    private static let wrappingRuler = makeField(NSAttributedString(), wraps: true)
+    private static let singleLineRuler = makeField(NSAttributedString(), wraps: false)
+
+    private static func makeField(_ text: NSAttributedString, wraps: Bool) -> NSTextField {
+        let field = NSTextField(labelWithAttributedString: text)
         field.isSelectable = true
         field.allowsEditingTextAttributes = true // required for clickable links
         field.lineBreakMode = wraps ? .byWordWrapping : .byClipping
@@ -686,12 +709,8 @@ struct SelectableText: NSViewRepresentable {
             return cached
         }
         Self.measurementCount += 1
-        let bounds = attributed.boundingRect(
-            with: NSSize(width: maxWidth, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading]
-        )
-        let width = min(ceil(bounds.width) + 2, maxWidth)
-        let size = CGSize(width: width, height: ceil(bounds.height) + 2)
+        let needed = Self.measure(attributed, wraps: wraps, maxWidth: maxWidth)
+        let size = CGSize(width: min(ceil(needed.width), maxWidth), height: ceil(needed.height) + 2)
         coordinator.sizes[maxWidth] = size
         return size
     }
@@ -708,6 +727,7 @@ struct AssistantMessageView: View {
     /// the only one the drain can be appending to.
     var reveal: TextReveal?
 
+    @Environment(\.chatScale) private var chatScale
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
 
     var body: some View {
@@ -726,7 +746,8 @@ struct AssistantMessageView: View {
                     SelectableText(
                         attributed: MarkdownRenderer.attributedProse(
                             prose,
-                            caret: caret ? Theme.nsColor(accentHex) : nil
+                            caret: caret ? Theme.nsColor(accentHex) : nil,
+                            scale: chatScale
                         ),
                         find: segmentFind,
                         // The caret glyph rides the HEAD of the fade rather than
@@ -787,12 +808,13 @@ struct AssistantMessageView: View {
 /// it never re-evaluates SwiftUI bodies or triggers layout.
 private struct BlinkingCaret: View {
     let color: SwiftUI.Color
+    @Environment(\.chatScale) private var chatScale
     @State private var dimmed = false
 
     var body: some View {
         Rectangle()
             .fill(color)
-            .frame(width: 1.5, height: 14)
+            .frame(width: 1.5, height: 14 * chatScale)
             .opacity(dimmed ? 0.1 : 1)
             .onAppear {
                 withAnimation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true)) {
@@ -808,6 +830,7 @@ struct CodeBlockView: View {
     var find: TextFind?
     var reveal: TextReveal?
 
+    @Environment(\.chatScale) private var chatScale
     @State private var copied = false
     @Environment(\.colorScheme) private var scheme
 
@@ -819,7 +842,7 @@ struct CodeBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(language ?? "code")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 10.5 * chatScale))
                     .foregroundStyle(Theme.recessedCaption(dark: dark))
                 Spacer()
                 Button {
@@ -829,7 +852,7 @@ struct CodeBlockView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                 } label: {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 10.5 * chatScale))
                         .foregroundStyle(Theme.recessedCaption(dark: dark))
                         .padding(.vertical, 3)
                         .contentShape(Rectangle())
@@ -841,7 +864,7 @@ struct CodeBlockView: View {
             .background(Theme.recessedHeader(dark: dark))
             ScrollView(.horizontal, showsIndicators: false) {
                 SelectableText(
-                    attributed: MarkdownRenderer.highlightedCode(content, dark: dark),
+                    attributed: MarkdownRenderer.highlightedCode(content, dark: dark, scale: chatScale),
                     wraps: false, find: find, reveal: reveal
                 )
                 .padding(10)
@@ -857,13 +880,14 @@ struct CodeBlockView: View {
 struct QuoteBlockView: View {
     let text: String
     var find: TextFind?
+    @Environment(\.chatScale) private var chatScale
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             RoundedRectangle(cornerRadius: 1)
                 .fill(Color.primary.opacity(0.3))
                 .frame(width: 2)
-            SelectableText(attributed: MarkdownRenderer.attributedProse(text), find: find)
+            SelectableText(attributed: MarkdownRenderer.attributedProse(text, scale: chatScale), find: find)
                 .opacity(0.65)
         }
     }
@@ -874,6 +898,7 @@ struct TableBlockView: View {
     let rows: [[String]]
     /// One entry per cell, in `MarkdownRenderer.searchableStrings` order.
     var cellFinds: [TextFind?] = []
+    @Environment(\.chatScale) private var chatScale
 
     var body: some View {
         Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
@@ -904,7 +929,7 @@ struct TableBlockView: View {
     }
 
     private func cellView(_ text: String, header: Bool, find: TextFind?) -> some View {
-        SelectableText(attributed: MarkdownRenderer.tableCell(text, bold: header), find: find)
+        SelectableText(attributed: MarkdownRenderer.tableCell(text, bold: header, scale: chatScale), find: find)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
     }
@@ -931,6 +956,7 @@ struct PasteableBlockView: View {
     let content: String
     var find: TextFind?
 
+    @Environment(\.chatScale) private var chatScale
     @State private var copied = false
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @Environment(\.colorScheme) private var scheme
@@ -942,11 +968,11 @@ struct PasteableBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 11))
+                    .font(.system(size: 11 * chatScale))
                     .foregroundStyle(.secondary)
-                    .frame(width: 18, height: 18)
+                    .frame(width: 18 * chatScale, height: 18 * chatScale)
                 Text(title ?? "Pasteable")
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 11.5 * chatScale, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -958,7 +984,7 @@ struct PasteableBlockView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                 } label: {
                     Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 10.5 * chatScale, weight: .medium))
                         .foregroundStyle(copied ? .white : accent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -972,7 +998,7 @@ struct PasteableBlockView: View {
             .padding(.vertical, 6)
             Divider()
                 .overlay(Theme.liftedDivider(dark: dark))
-            SelectableText(attributed: MarkdownRenderer.plain(content, size: 12.5), find: find)
+            SelectableText(attributed: MarkdownRenderer.plain(content, size: 12.5, scale: chatScale), find: find)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
         }
@@ -988,15 +1014,16 @@ struct PasteableBlockView: View {
 
 struct MathBlockView: View {
     let latex: String
+    @Environment(\.chatScale) private var chatScale
 
     var body: some View {
-        if let image = MarkdownRenderer.mathImage(latex, fontSize: 17, display: true) {
+        if let image = MarkdownRenderer.mathImage(latex, fontSize: 17 * chatScale, display: true) {
             Image(nsImage: image)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 8)
         } else {
             // Explicit fallback: show the raw TeX rather than silently dropping it.
-            SelectableText(attributed: MarkdownRenderer.plain("$$\(latex)$$", monospaced: true))
+            SelectableText(attributed: MarkdownRenderer.plain("$$\(latex)$$", monospaced: true, scale: chatScale))
         }
     }
 }

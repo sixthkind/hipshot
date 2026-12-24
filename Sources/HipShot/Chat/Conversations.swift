@@ -11,6 +11,9 @@ struct Conversation: Codable, Identifiable {
     var parentID: UUID? = nil
     /// Last shared message (inclusive) in the parent's resolved transcript.
     var forkMessageID: UUID? = nil
+    /// True while the last prompt is out for editing (`ChatStore.awaitingResend`).
+    /// Optional so conversations written before this existed still decode.
+    var awaitingResend: Bool? = nil
 }
 
 struct ConversationMeta: Identifiable, Equatable {

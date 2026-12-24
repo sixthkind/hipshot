@@ -70,6 +70,8 @@ struct ChatView: View {
     @AppStorage(AppDefaults.terminalEnabledKey) private var terminalEnabled = AppDefaults.terminalEnabledDefault
     @AppStorage(AgentMonitor.enabledKey) private var agentsEnabled = true
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
+    /// ⌘+ / ⌘−. Reaches the transcript and composer as `chatScale`.
+    @AppStorage(TextSize.chatKey) private var chatFontSize = TextSize.chatDefault
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -219,7 +221,7 @@ struct ChatView: View {
         switch state.mode {
         case .terminal: terminalContent
         case .agents: agentsContent
-        case .chat: chatContent
+        case .chat: chatContent.environment(\.chatScale, TextSize.chatScale(chatFontSize))
         }
     }
 
@@ -805,6 +807,12 @@ struct ChatView: View {
                     showNewMessagesPill = true
                 }
             }
+            // Resized text changes every row's height: someone reading the end
+            // stays at the end.
+            .onChange(of: chatFontSize) { _, _ in
+                guard pinnedToBottom else { return }
+                DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
             .onChange(of: pinnedToBottom) { _, pinned in
                 if pinned { showNewMessagesPill = false }
             }
@@ -1271,6 +1279,7 @@ private struct MessageRow: View, Equatable {
     /// Likewise ignored by ==.
     var onRecordException: (ContentCapability) -> Void = { _ in }
 
+    @Environment(\.chatScale) private var chatScale
     @AppStorage("bubbleStyle") private var bubbleStyleRaw = BubbleStyle.accentTint.rawValue
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @Environment(\.colorScheme) private var scheme
@@ -1306,7 +1315,7 @@ private struct MessageRow: View, Equatable {
                         if !message.attachments.isEmpty {
                             ForEach(message.attachments) { attachment in
                                 Label(attachment.filename, systemImage: "paperclip")
-                                    .font(.system(size: 11))
+                                    .font(.system(size: 11 * chatScale))
                                     .foregroundStyle(style == .accentFill
                                         ? Theme.contrastingForeground(on: accentHex).opacity(0.75)
                                         : Color.secondary)
@@ -1316,7 +1325,8 @@ private struct MessageRow: View, Equatable {
                             SelectableText(
                                 attributed: MarkdownRenderer.plain(
                                     message.text,
-                                    color: Theme.bubbleForegroundNSColor(style: style, accentHex: accentHex)
+                                    color: Theme.bubbleForegroundNSColor(style: style, accentHex: accentHex),
+                                    scale: chatScale
                                 ),
                                 find: textFind
                             )
@@ -1378,7 +1388,7 @@ private struct MessageRow: View, Equatable {
                             }
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11))
+                        .font(.system(size: 11 * chatScale))
                         .foregroundStyle(.secondary)
                         .labelStyle(.titleAndIcon)
                         .opacity(showCaret ? 0 : 1)
@@ -1402,7 +1412,7 @@ private struct MessageRow: View, Equatable {
             Label { Text(FindHighlight.paint(message.text, find: textFind)) } icon: {
                 Image(systemName: "sparkles")
             }
-                .font(.system(size: 11))
+                .font(.system(size: 11 * chatScale))
                 .foregroundStyle(.primary.opacity(0.5))
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .error:
@@ -1410,7 +1420,7 @@ private struct MessageRow: View, Equatable {
                 Label { Text(FindHighlight.paint(message.text, find: textFind)) } icon: {
                     Image(systemName: "exclamationmark.triangle.fill")
                 }
-                    .font(.callout)
+                    .font(.system(size: 12 * chatScale)) // .callout at the default size
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
                 if let action = capabilityAction {
@@ -1435,7 +1445,7 @@ private struct MessageRow: View, Equatable {
                         }
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11))
+                    .font(.system(size: 11 * chatScale))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 22)
                 }
@@ -1454,7 +1464,7 @@ private struct MessageRow: View, Equatable {
     private func rerunRow(leadingPadding: CGFloat = 0) -> some View {
         HStack(spacing: 12) { rerunButtons }
             .buttonStyle(.plain)
-            .font(.system(size: 11))
+            .font(.system(size: 11 * chatScale))
             .foregroundStyle(.secondary)
             .labelStyle(.titleAndIcon)
             .padding(.leading, leadingPadding)
@@ -1489,6 +1499,7 @@ private struct MessageRow: View, Equatable {
 private struct ReasoningDisclosure: View {
     let text: String
 
+    @Environment(\.chatScale) private var chatScale
     @State private var expanded = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1500,12 +1511,12 @@ private struct ReasoningDisclosure: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(.system(size: 8 * chatScale, weight: .semibold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                     Image(systemName: "brain")
-                        .font(.system(size: 10))
+                        .font(.system(size: 10 * chatScale))
                     Text("Reasoning")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11 * chatScale, weight: .medium))
                 }
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 2)
@@ -1514,7 +1525,7 @@ private struct ReasoningDisclosure: View {
             .buttonStyle(.plain)
             .help(expanded ? "Hide the model's thinking" : "Show the model's thinking")
             if expanded {
-                SelectableText(attributed: MarkdownRenderer.attributedReasoning(text))
+                SelectableText(attributed: MarkdownRenderer.attributedReasoning(text, scale: chatScale))
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) {
                         Rectangle()
@@ -1543,6 +1554,7 @@ struct WaitingIndicator: View {
     var reasoning: String?
 
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
+    @Environment(\.chatScale) private var chatScale
     @State private var pulsing = false
     @State private var startedAt = Date()
     @State private var expanded = false
@@ -1564,7 +1576,7 @@ struct WaitingIndicator: View {
                     .frame(width: 7, height: 7)
                     .opacity(pulsing ? 0.25 : 1)
                 Text(thinking ? "Thinking" : status)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13 * chatScale))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1579,7 +1591,7 @@ struct WaitingIndicator: View {
                         }
                     } label: {
                         Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: 9 * chatScale, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 18, height: 18)
                             .contentShape(Circle())
@@ -1591,7 +1603,8 @@ struct WaitingIndicator: View {
             if let reasoning, thinking {
                 ThinkingScroller(
                     text: reasoning,
-                    lines: expanded ? Self.expandedLines : Self.collapsedLines
+                    lines: expanded ? Self.expandedLines : Self.collapsedLines,
+                    scale: chatScale
                 )
                 // Same top fade the transcript uses under the pills: a window
                 // onto scrolling text otherwise cuts the line above in half.
@@ -1633,16 +1646,18 @@ struct WaitingIndicator: View {
 struct ThinkingScroller: NSViewRepresentable {
     let text: String
     var lines: Int
+    var scale: CGFloat = 1
 
-    static let font = NSFont.systemFont(ofSize: 11.5)
+    static func font(scale: CGFloat) -> NSFont { NSFont.systemFont(ofSize: 11.5 * scale) }
     /// The exact height `lines` of this font occupy — the harness pins the view
     /// to it, since a window that grows with its content is the whole bug.
-    static func height(lines: Int) -> CGFloat {
-        ceil(NSLayoutManager().defaultLineHeight(for: font)) * CGFloat(lines) + 4
+    static func height(lines: Int, scale: CGFloat = 1) -> CGFloat {
+        ceil(NSLayoutManager().defaultLineHeight(for: font(scale: scale))) * CGFloat(lines) + 4
     }
 
     final class Coordinator {
         var shown = ""
+        var scale: CGFloat = 1
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -1673,17 +1688,19 @@ struct ThinkingScroller: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let textView = scroll.documentView as? NSTextView else { return }
         let shown = context.coordinator.shown
-        guard text != shown else { return }
+        let rescaled = context.coordinator.scale != scale
+        guard text != shown || rescaled else { return }
 
         // Whether to follow is decided BEFORE the append: a user who scrolled up
         // to read is reading, and yanking them back is the transcript's own rule.
         let following = context.coordinator.shown.isEmpty || isAtBottom(scroll)
-        if text.hasPrefix(shown) {
+        if text.hasPrefix(shown), !rescaled {
             textView.textStorage?.append(rendered(String(text.dropFirst(shown.count))))
         } else {
             textView.textStorage?.setAttributedString(rendered(text))
         }
         context.coordinator.shown = text
+        context.coordinator.scale = scale
         // Unanimated, per the follow-scroll rule: at this update rate an
         // animation would restart every tick and layout would never settle.
         if following { textView.scrollToEndOfDocument(nil) }
@@ -1712,13 +1729,13 @@ struct ThinkingScroller: NSViewRepresentable {
 
     private func rendered(_ string: String) -> NSAttributedString {
         NSAttributedString(string: Self.stripEmphasis(string), attributes: [
-            .font: Self.font,
+            .font: Self.font(scale: scale),
             .foregroundColor: NSColor.secondaryLabelColor,
         ])
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 320, height: Self.height(lines: lines))
+        CGSize(width: proposal.width ?? 320, height: Self.height(lines: lines, scale: scale))
     }
 }
 
@@ -1729,13 +1746,14 @@ struct ThinkingScroller: NSViewRepresentable {
 /// exists for), so a tick re-evaluates nothing but this label.
 private struct ElapsedLabel: View {
     let since: Date
+    @Environment(\.chatScale) private var chatScale
 
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { context in
             let seconds = Int(context.date.timeIntervalSince(since))
             if seconds >= 8 {
                 Text("\(seconds)s")
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(.system(size: 11 * chatScale).monospacedDigit())
                     .foregroundStyle(.tertiary)
             }
         }

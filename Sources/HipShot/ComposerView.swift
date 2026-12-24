@@ -121,6 +121,7 @@ struct ComposerTextView: NSViewRepresentable {
     /// Editor mode: fill whatever height the layout offers, always scrollable.
     var fillsHeight = false
     var maxVisibleLines = 8
+    var fontSize: CGFloat = 13
     var focusBump = 0
     var onHeightChange: (CGFloat) -> Void = { _ in }
     /// Return true to consume the key (completion/submit); false = default edit.
@@ -137,7 +138,7 @@ struct ComposerTextView: NSViewRepresentable {
         textView.onCompositionChange = { [weak coordinator = context.coordinator] in
             coordinator?.syncFromTextView()
         }
-        textView.font = .systemFont(ofSize: 13)
+        textView.font = .systemFont(ofSize: fontSize)
         textView.textColor = .labelColor
         textView.drawsBackground = false
         textView.isRichText = false
@@ -187,6 +188,12 @@ struct ComposerTextView: NSViewRepresentable {
             // --smoke-recall, which is why those caret checks are there): an
             // explicit setSelectedRange here would be dead code.
             textView.string = text
+            coordinator.remeasure()
+        }
+        // ⌘+ / ⌘−. Not mid-composition, for the same reason as above; the next
+        // update after the commit catches up.
+        if !textView.hasMarkedText(), textView.font?.pointSize != fontSize {
+            textView.font = .systemFont(ofSize: fontSize)
             coordinator.remeasure()
         }
         // Mode flip (⌘D morph): the same NSTextView is reused, so collapsing
@@ -320,6 +327,7 @@ struct ComposerView: View {
     @State private var draft = ""
     @State private var completionIndex = 0
     @State private var inputHeight: CGFloat = 21
+    @Environment(\.chatScale) private var chatScale
     /// ↑ recall. Nil means "not browsing"; otherwise a snapshot of the history
     /// taken when the walk started — so a send landing mid-walk can't shift the
     /// list under the user — together with the position in it. One optional
@@ -437,16 +445,16 @@ struct ComposerView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 if !editorMode {
                     attachButton
-                        .padding(.bottom, 3.5)
+                        .padding(.bottom, 3.5 + iconLift)
                         .transition(Self.chromeFade)
                     globeButton
-                        .padding(.bottom, 3.5)
+                        .padding(.bottom, 3.5 + iconLift)
                         .transition(Self.chromeFade)
                 }
                 composerField
                     .frame(height: editorMode ? nil : inputHeight)
                     .frame(maxHeight: editorMode ? .infinity : nil)
-                    .padding(.vertical, editorMode ? 8 : 5)
+                    .padding(.vertical, editorMode ? 8 : 5 + max(0, -lineGrowth / 2))
                 if !editorMode {
                     Button {
                         editorMode = true
@@ -459,9 +467,10 @@ struct ComposerView: View {
                     }
                     .keyboardShortcut(for: .editor)
                     .help("Expand editor\(AppShortcut.editor.hint)")
-                    .padding(.bottom, 3.5)
+                    .padding(.bottom, 3.5 + iconLift)
                     .transition(Self.chromeFade)
                     sendOrStopButton(size: 26)
+                        .padding(.bottom, iconLift)
                         .transition(Self.chromeFade)
                 }
             }
@@ -515,6 +524,7 @@ struct ComposerView: View {
             text: $draft,
             fillsHeight: editorMode,
             maxVisibleLines: 8,
+            fontSize: 13 * chatScale,
             focusBump: focusBump,
             onHeightChange: { inputHeight = $0 },
             onReturn: {
@@ -556,12 +566,24 @@ struct ComposerView: View {
         .overlay(alignment: .topLeading) {
             if draft.isEmpty {
                 Text(editorMode ? "Write a long prompt…" : "Message…  (“/” for shortcuts)")
-                    .font(.system(size: 13))
+                    .font(.system(size: 13 * chatScale))
                     .foregroundStyle(.tertiary)
                     .padding(.top, 2)
                     .allowsHitTesting(false)
             }
         }
+    }
+
+    private var iconLift: CGFloat { max(0, lineGrowth / 2) }
+
+    /// How much taller one line is than at the default size (negative: shorter).
+    /// The one-line row's paddings are tuned for the default, so half of this
+    /// goes to whichever side is now the short one, keeping text and icons level.
+    private var lineGrowth: CGFloat {
+        func height(_ size: CGFloat) -> CGFloat {
+            ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: size)))
+        }
+        return height(13 * chatScale) - height(13)
     }
 
     @ViewBuilder

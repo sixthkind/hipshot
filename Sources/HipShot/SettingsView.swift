@@ -46,6 +46,7 @@ struct SettingsView: View {
     @AppStorage("terminalShell") private var terminalShell = ""
     @AppStorage("terminalQuickStarts") private var terminalQuickStarts = "claude, codex, opencode"
     @AppStorage("terminalFontSize") private var terminalFontSize = 12.0
+    @AppStorage(TextSize.chatKey) private var chatFontSize = TextSize.chatDefault
     @AppStorage("accentColor") private var accentHex = Theme.defaultAccentHex
     @AppStorage("customAccentColor") private var customAccentHex = ""
     @AppStorage("bubbleStyle") private var bubbleStyleRaw = BubbleStyle.accentTint.rawValue
@@ -210,6 +211,7 @@ struct SettingsView: View {
             Section {
                 appearanceRow
                 accentRow
+                textSizeRow
                 Picker("Your message style", selection: $bubbleStyleRaw) {
                     ForEach(BubbleStyle.allCases) { style in
                         Text(style.label).tag(style.rawValue)
@@ -228,7 +230,7 @@ struct SettingsView: View {
             } header: {
                 Text("Chat Style")
             } footer: {
-                Text("Applies to your messages in the panel. Custom opens a picker for any accent color; Accent fill flips its text between black and white for whichever reads better. Streaming text: Per-character fades in glyph by glyph, Per-sentence commits a sentence at a time. Defaults: Accent tint, Blue, Per-character streaming. Panel tint defaults to the system glass appearance; the slider overrides it for HipShot only. Reduce Transparency always wins.")
+                Text("Applies to your messages in the panel. Custom opens a picker for any accent color; Accent fill flips its text between black and white for whichever reads better. Streaming text: Per-character fades in glyph by glyph, Per-sentence commits a sentence at a time. Text size covers the chat and its message box; terminals have their own under Terminal. Defaults: Accent tint, Blue, Per-character streaming, second-smallest text. Panel tint defaults to the system glass appearance; the slider overrides it for HipShot only. Reduce Transparency always wins.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -268,6 +270,28 @@ struct SettingsView: View {
             }
             Button("Check Now") { updates.check(userInitiated: true) }
                 .disabled(updates.state == .checking)
+        }
+    }
+
+    /// One notch per chat text size, the same ones ⌘+ / ⌘− step through.
+    private var textSizeRow: some View {
+        LabeledContent("Text size") {
+            HStack(spacing: 8) {
+                Text("A").font(.system(size: 11)).foregroundStyle(.secondary)
+                Slider(
+                    value: Binding(
+                        get: { Double(TextSize.chatNotch(chatFontSize)) },
+                        set: { chatFontSize = TextSize.chatSizes[Int($0.rounded())] }
+                    ),
+                    in: 0...Double(TextSize.chatSizes.count - 1),
+                    step: 1
+                )
+                .labelsHidden()
+                .frame(width: 180)
+                .accessibilityLabel("Text size")
+                .accessibilityValue("\(Int(TextSize.chatSizes[TextSize.chatNotch(chatFontSize)])) points")
+                Text("A").font(.system(size: 17)).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -1360,10 +1384,11 @@ struct SettingsView: View {
                 Stepper(value: $terminalFontSize, in: 9...24, step: 1) {
                     Text("Font size: \(Int(terminalFontSize)) pt").monospacedDigit()
                 }
+                .onChange(of: terminalFontSize) { _, _ in TerminalSessionStore.shared.applyFontSize() }
             } header: {
                 Text("Appearance")
             } footer: {
-                Text("The shell and font size apply to new terminals.")
+                Text("The shell applies to new terminals.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .help("Leave the shell empty to use your login shell ($SHELL).")
@@ -1400,13 +1425,13 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                ForEach([AppShortcut.newChat, .selector, .pin, .expand]) { item in
+                ForEach([AppShortcut.newChat, .selector, .pin, .expand, .biggerText, .smallerText]) { item in
                     ShortcutRecorder(item: item)
                 }
             } header: {
                 Text("Global")
             } footer: {
-                Text("These work in both chat and terminal mode.")
+                Text("These work in both chat and terminal mode. Chat and terminal text sizes are kept separately.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

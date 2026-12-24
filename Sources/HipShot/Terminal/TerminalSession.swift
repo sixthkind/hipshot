@@ -23,7 +23,6 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, LocalProc
     /// observe the store (the header pill).
     var onChange: (() -> Void)?
 
-    static let fontSizeKey = "terminalFontSize"
     static let shellKey = "terminalShell"
 
     /// Where the shell is NOW (it follows `cd`), starting at `folder`.
@@ -47,9 +46,8 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, LocalProc
         self.folder = folder
         self.currentFolder = folder
         self.startCommand = startCommand
-        let size = UserDefaults.standard.double(forKey: Self.fontSizeKey)
         let view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
-        view.font = NSFont.monospacedSystemFont(ofSize: size > 0 ? CGFloat(size) : 12, weight: .regular)
+        view.font = Self.font
         view.nativeBackgroundColor = NSColor(white: 0.05, alpha: 1)
         view.nativeForegroundColor = NSColor(white: 0.9, alpha: 1)
         // No scroll bar: SwiftTerm's scroller is private, but it is a plain
@@ -65,6 +63,18 @@ final class TerminalSession: NSObject, ObservableObject, Identifiable, LocalProc
         folderTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.refreshFolder()
         }
+    }
+
+    private static var font: NSFont {
+        NSFont.monospacedSystemFont(ofSize: CGFloat(TextSize.terminal), weight: .regular)
+    }
+
+    /// Takes the current terminal font size; the view re-fits its columns and
+    /// rows and tells the running program.
+    func applyFontSize() {
+        let font = Self.font
+        // Setting the font drops the selection and redraws, so only on a change.
+        if terminalView.font.pointSize != font.pointSize { terminalView.font = font }
     }
 
     /// The shell process's current directory, via proc_pidinfo.

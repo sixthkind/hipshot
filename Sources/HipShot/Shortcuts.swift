@@ -14,6 +14,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
     case newChat, history, pin, editor, expand, find, findNext, findPrevious, send
     case newTab, closeTab, nextProject, toggleTerminal, toggleAgents, previousTab, nextTab
     case selector
+    case biggerText, smallerText
     case copyResponse, editPrompt, retry
 
     var id: String { rawValue }
@@ -39,6 +40,8 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .previousTab: return .init(.leftBracket, modifiers: cmd)
         case .nextTab: return .init(.rightBracket, modifiers: cmd)
         case .selector: return .init(.m, modifiers: cmd)
+        case .biggerText: return .init(.equal, modifiers: cmd)
+        case .smallerText: return .init(.minus, modifiers: cmd)
         // The latest reply's action buttons. ⌘C only copies the reply when
         // nothing is selected; with a selection it is the ordinary Copy.
         case .copyResponse: return .init(.c, modifiers: cmd)
@@ -97,6 +100,8 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .previousTab: "Previous tab / chat"
         case .nextTab: "Next tab / chat"
         case .selector: "Model / project selector"
+        case .biggerText: "Bigger text"
+        case .smallerText: "Smaller text"
         case .copyResponse: "Copy last response (nothing selected)"
         case .editPrompt: "Edit last prompt"
         case .retry: "Retry last response"
@@ -114,8 +119,23 @@ enum AppShortcut: String, CaseIterable, Identifiable {
 
     /// Whether `event` is this shortcut, on exact key and modifiers.
     func matches(_ event: NSEvent) -> Bool {
-        guard let current, let pressed = KeyboardShortcuts.Shortcut(event: event) else { return false }
+        guard let current else { return false }
+        if current == defaultShortcut, matchesZoomCharacter(event) { return true }
+        guard let pressed = KeyboardShortcuts.Shortcut(event: event) else { return false }
         return current == pressed
+    }
+
+    /// "⌘+" is not one key: it is ⌘= or ⇧⌘= on a US keyboard, its own key on
+    /// others, and another on the keypad. So the default zoom bindings match the
+    /// character typed; a recorded one matches its exact key like the rest.
+    private func matchesZoomCharacter(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard flags == .command || flags == [.command, .shift] else { return false }
+        switch self {
+        case .biggerText: return ["+", "="].contains(event.charactersIgnoringModifiers)
+        case .smallerText: return event.charactersIgnoringModifiers == "-"
+        default: return false
+        }
     }
 
     /// The SwiftUI form, or nil when unset or not expressible.
