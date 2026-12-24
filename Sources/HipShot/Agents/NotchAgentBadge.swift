@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What the indicator's right wing reads (Settings › Agents).
+/// What the indicator's right wing reads (Settings › Monitor).
 enum AgentIndicatorReading: String, CaseIterable, Identifiable {
     case elapsed, tokens, cost
     var id: String { rawValue }

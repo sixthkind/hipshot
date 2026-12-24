@@ -809,19 +809,19 @@ enum CodexAppServerClient {
     private static func webSearchLabel(_ item: JSONObject) -> String {
         let query = (item["query"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty
-            ? "Codex app-server searched the web."
-            : "Codex app-server searched the web: \(query)"
+            ? "Codex searched the web."
+            : "Codex searched the web: \(query)"
     }
 
     private static func activityLabel(item: JSONObject?) -> String? {
         guard let item, let type = item["type"]?.stringValue else { return nil }
         switch type {
         case "commandExecution":
-            return "⚠︎ Codex app-server attempted a local command; HipShot's read-only, no-approval policy applies."
+            return "⚠︎ Codex attempted a local command; HipShot's read-only, no-approval policy applies."
         case "fileChange":
-            return "⚠︎ Codex app-server attempted a file change; HipShot's read-only policy applies."
+            return "⚠︎ Codex attempted a file change; HipShot's read-only policy applies."
         case "mcpToolCall", "dynamicToolCall", "collabAgentToolCall":
-            return "⚠︎ Codex app-server attempted a tool call; HipShot did not grant additional permissions."
+            return "⚠︎ Codex attempted a tool call; HipShot did not grant additional permissions."
         default:
             return nil
         }
@@ -832,7 +832,7 @@ enum CodexAppServerClient {
         if lower.contains("usage limit") || lower.contains("rate limit") || lower.contains("quota") {
             return "Your ChatGPT plan's Codex usage limit was reached. \(message)"
         }
-        return "Codex app-server: \(message)"
+        return "Codex: \(message)"
     }
 
     private static func appServerWorkingDirectory() throws -> URL {

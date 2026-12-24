@@ -16,7 +16,7 @@ struct SettingsView: View {
             case .commands: "Commands"
             case .shortcuts: "Shortcuts"
             case .terminal: "Terminal"
-            case .agents: "Agents"
+            case .agents: "Monitor"
             }
         }
         var icon: String {

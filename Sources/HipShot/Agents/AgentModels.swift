@@ -66,7 +66,7 @@ enum AgentKind: String, Codable, CaseIterable, Identifiable, Comparable {
     private var order: Int { Self.allCases.firstIndex(of: self) ?? 0 }
     static func < (lhs: AgentKind, rhs: AgentKind) -> Bool { lhs.order < rhs.order }
 
-    /// Settings › Agents: per-harness switch.
+    /// Settings › Monitor: per-harness switch.
     var enabledKey: String { "agentKindEnabled." + rawValue }
     var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
 }

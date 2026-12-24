@@ -45,7 +45,7 @@ final class AgentMonitor: ObservableObject {
         }
     }
 
-    /// Starts or stops with Settings › Agents › Monitor coding agents, and
+    /// Starts or stops with Settings › Monitor › Monitor coding agents, and
     /// re-reads when a harness is switched on or off.
     func startFollowingSettings() {
         apply()

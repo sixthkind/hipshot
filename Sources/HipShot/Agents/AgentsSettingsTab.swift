@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Agents: the coding-agent monitor and its notch indicator.
+/// Settings › Monitor: the coding-agent monitor and its notch indicator.
 struct AgentsSettingsTab: View {
     @AppStorage(AgentMonitor.enabledKey) private var enabled = true
     @AppStorage(AgentIndicator.enabledKey) private var indicator = true

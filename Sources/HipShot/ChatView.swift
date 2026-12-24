@@ -198,6 +198,11 @@ struct ChatView: View {
         if !notchStyle { WindowDragStrip() }
     }
 
+    /// The turn is running and its reply has no text yet: the waiting row is up.
+    private var awaitingReply: Bool {
+        store.isStreaming && store.messages.last(where: { $0.role == .assistant })?.text.isEmpty == true
+    }
+
     /// Tells the panel how tall the chat wants to be (notch style, with
     /// messages). The large editor fills the maximum, so it asks for `nil`.
     private func reportFit() {
@@ -727,6 +732,7 @@ struct ChatView: View {
                         fitBox.transcript = height
                         reportFit()
                     }
+                    .background(BottomFollower { pinnedToBottom && awaitingReply })
                     // 5d: the restore reveal. Opacity/offset on the group only —
                     // it cannot change any row's metrics, so nothing re-measures.
                     .opacity(transcriptRevealed ? 1 : 0)
@@ -1114,6 +1120,64 @@ struct ChatView: View {
     private struct ScrollPin: Equatable {
         var offset: CGFloat
         var bottomDistance: CGFloat
+    }
+}
+
+/// Keeps the enclosing scroll view at its end while `shouldFollow` says so.
+///
+/// For the wait before a reply, when nothing the transcript's own follows watch
+/// is changing: the thinking window opens, and search/thinking entries are
+/// inserted ABOVE the waiting row, pushing it under the fold. Those rows animate
+/// in, and SwiftUI (preferences, onScrollGeometryChange) reports only the final
+/// height, once, before the real document has grown to it, so a scroll made then
+/// stops short and nothing corrects it. The AppKit views report every step.
+private struct BottomFollower: NSViewRepresentable {
+    let shouldFollow: () -> Bool
+
+    func makeNSView(context: Context) -> FollowerView { FollowerView() }
+    func updateNSView(_ view: FollowerView, context: Context) { view.shouldFollow = shouldFollow }
+
+    final class FollowerView: NSView {
+        var shouldFollow: () -> Bool = { false }
+        private weak var scroll: NSScrollView?
+        private var scheduled = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
+            scroll = window == nil ? nil : enclosingScrollView
+            // Frames only, never the clip's bounds: a scroll must not trigger a
+            // follow, or it would fight the user (and loop on its own scroll).
+            for view in [scroll?.documentView, scroll?.contentView].compactMap({ $0 }) {
+                view.postsFrameChangedNotifications = true
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(sizeChanged),
+                    name: NSView.frameDidChangeNotification, object: view
+                )
+            }
+        }
+
+        /// Deferred out of the layout pass that posted it, once per pass.
+        @objc private func sizeChanged() {
+            guard !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scheduled = false
+                self.follow()
+            }
+        }
+
+        private func follow() {
+            guard let scroll, let document = scroll.documentView, shouldFollow() else { return }
+            let clip = scroll.contentView
+            let end = document.frame.height - clip.bounds.height
+            guard end > 0, clip.bounds.minY < end - 0.5 else { return }
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: end))
+            scroll.reflectScrolledClipView(clip)
+        }
     }
 }
 

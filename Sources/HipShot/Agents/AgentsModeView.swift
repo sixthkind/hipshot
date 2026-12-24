@@ -24,7 +24,7 @@ struct AgentsModeView: View {
         Group {
             if !enabled {
                 emptyState(title: "Agent monitoring is off",
-                           detail: "Turn on Settings › Agents › Monitor coding agents to see Claude Code, Codex and OpenCode usage here.")
+                           detail: "Turn on Settings › Monitor › Monitor coding agents to see Claude Code, Codex and OpenCode usage here.")
             } else if !snapshot.loaded {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if kinds.isEmpty {

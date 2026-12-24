@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in
             self?.panelController.prewarm()
             self?.presentLaunchUI(loginItem: loginItem)
-            // Coding agents (Settings › Agents): reads their local logs on a
+            // Coding agents (Settings › Monitor): reads their local logs on a
             // background queue; the panel and the notch indicator follow it.
             AgentMonitor.shared.startFollowingSettings()
         }
