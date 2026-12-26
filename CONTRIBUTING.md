@@ -40,13 +40,14 @@ HIPSHOT_API_KEY=… .build/debug/HipShot --smoke-search       # tool-calling loo
 
 The check-list harnesses share `CheckLog` (`check` / `finish`) and the GUI ones share `composerTextView(in:)`, `sendKey(...)` and `sendArrow(...)` — add to those rather than re-declaring a local copy.
 
-Four more need neither network nor GUI, plus one that drives the real composer:
+Five more need neither network nor GUI, plus one that drives the real composer:
 
 ```sh
 .build/debug/HipShot --smoke-rerun         # Retry / Edit prompt truncation, fork safety, ↑ history storage
 .build/debug/HipShot --smoke-chat-search   # cross-conversation body search + excerpts
 .build/debug/HipShot --smoke-reasoning     # reasoning wire spellings, waiting-row line, metrics-neutral styling
 .build/debug/HipShot --smoke-update        # version ordering + GitHub release decoding
+.build/debug/HipShot --smoke-backdrop      # when the background blur shows
 .build/debug/HipShot --smoke-recall        # ↑/↓ prompt recall through real arrow-key events (GUI)
 ```
 

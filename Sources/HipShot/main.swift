@@ -1039,6 +1039,24 @@ if CommandLine.arguments.contains("--smoke-update") {
     log.finish()
 }
 
+// When the background blur shows (no windows): .build/debug/HipShot --smoke-backdrop
+if CommandLine.arguments.contains("--smoke-backdrop") {
+    var log = CheckLog()
+    func shows(enabled: Bool = true, reduce: Bool = false, visible: Bool = true,
+               hiding: Bool = false, suspended: Bool = false) -> Bool {
+        BackdropBlur.shouldShow(enabled: enabled, reduceTransparency: reduce, panelVisible: visible,
+                                panelHiding: hiding, suspended: suspended)
+    }
+    log.check("off by default", !AppDefaults.blurBackgroundDefault)
+    log.check("shows while the panel is open", shows())
+    log.check("the setting turns it off", !shows(enabled: false))
+    log.check("Reduce Transparency wins", !shows(reduce: true))
+    log.check("gone when the panel is closed", !shows(visible: false))
+    log.check("leaves as the panel starts closing", !shows(hiding: true))
+    log.check("makes way for Settings and file pickers", !shows(suspended: true))
+    log.finish()
+}
+
 // Resource bundles: the dependencies' Bundle.module must resolve INSIDE the
 // assembled .app (no network). Only meaningful when run from dist/HipShot.app —
 // build.sh runs it there after assembly. "Didn't trap" alone proves nothing on
