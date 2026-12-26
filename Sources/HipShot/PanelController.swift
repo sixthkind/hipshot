@@ -52,6 +52,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// The small extension left of the notch that says a reply is still being
     /// made while the notch panel is closed.
     private let activity = NotchActivityIndicator()
+    /// The optional blur over the rest of the panel's display.
+    private let backdrop = BackdropBlur()
+    /// The HipShot window (Settings, a file picker) the blur is making way for.
+    private weak var backdropSuspender: NSWindow?
     /// When the active desktop last changed.
     private var lastSpaceChange = Date.distantPast
     /// When the panel last opened. A desktop change reported right after it
@@ -264,12 +268,71 @@ final class PanelController: NSObject, NSWindowDelegate {
             .sink { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.updateActivity()
+                    self?.updateBackdrop()
                     guard let self, let shown = self.shownStyle, shown != PanelStyle.current,
                           self.panel.isVisible else { return }
                     self.hide()
                 }
             }
             .store(in: &cancellables)
+
+        // Settings and file pickers can sit below the blur, so it makes way
+        // while one is in use. Popovers have no title bar and don't count.
+        // Delivered synchronously: a picker's modal loop can hold up the main
+        // queue until it closes.
+        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
+            .sink { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let window = note.object as? NSWindow else { return }
+                    if window is FloatingPanel {
+                        self.backdropSuspender = nil
+                    } else if window is NSSavePanel || window.styleMask.contains(.titled) {
+                        self.backdropSuspender = window
+                    } else {
+                        return
+                    }
+                    self.updateBackdrop()
+                }
+            }
+            .store(in: &cancellables)
+        // On the next turn, so closing Settings along with the panel finds the
+        // panel already hiding and doesn't flash the blur.
+        NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let window = note.object as? NSWindow,
+                          window === self.backdropSuspender else { return }
+                    self.backdropSuspender = nil
+                    self.updateBackdrop()
+                }
+            }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .merge(with: NSWorkspace.shared.notificationCenter
+                .publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateBackdrop() } }
+            .store(in: &cancellables)
+    }
+
+    /// Shows, moves or hides the background blur to match the setting and the
+    /// panel. Safe to call often: it does nothing when nothing changed.
+    private func updateBackdrop() {
+        // Before the first show there is no panel; don't build it for this.
+        guard shownStyle != nil else { return }
+        let wanted = BackdropBlur.shouldShow(
+            enabled: AppDefaults.blurBackground,
+            reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+            panelVisible: panel.isVisible,
+            panelHiding: isHiding,
+            suspended: backdropSuspender != nil
+        )
+        if wanted, let screen = panel.screen {
+            backdrop.show(below: panel, on: screen)
+        } else {
+            backdrop.hide()
+        }
     }
 
     private lazy var panel: FloatingPanel = {
@@ -560,6 +623,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.alphaValue = 0
         OverlaySpace.shared?.prepareToShow()
         panel.makeKeyAndOrderFront(nil)
+        updateBackdrop()
         verifyOnScreen()
         if !reduceMotion, let layer = panel.contentView?.layer {
             layer.add(
@@ -594,6 +658,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     func hide() {
         guard panel.isVisible, !isHiding else { return }
         isHiding = true
+        updateBackdrop()
         lastClosedAt = Date()
         finishLargeAnimationNow()
         if let anchor = notchAnchor {
@@ -775,6 +840,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.alphaValue = 1
         OverlaySpace.shared?.prepareToShow()
         panel.makeKeyAndOrderFront(nil)
+        updateBackdrop()
         verifyOnScreen()
         if reduceMotion {
             panel.alphaValue = 0
@@ -1627,6 +1693,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     // top-left is invariant, so saving is harmless). Programmatic positioning
     // happens before the panel is visible and is excluded by the guard.
     func windowDidMove(_ notification: Notification) {
+        updateBackdrop() // dragged onto another display
         // The notch style has no position of its own to remember.
         guard panel.isVisible, !isHiding, notchAnchor == nil, !sizeLocked else { return }
         let frame = panel.frame

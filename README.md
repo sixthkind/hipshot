@@ -96,7 +96,7 @@ There is no Xcode project — it's plain SwiftPM (`Package.swift`) plus `scripts
 
 Open Settings from the menu bar icon or **⌘,** inside the panel. It has five tabs:
 
-- **General** — appearance, accent color, panel style (floating or notch), whether chat and terminal remember their expanded size separately, glass tint, and update checks.
+- **General** — appearance, accent color, panel style (floating or notch), whether chat and terminal remember their expanded size separately, an optional blur behind the panel, glass tint, and update checks.
 - **Providers** — pick a preset or add a custom OpenAI-compatible endpoint, paste an API key, and fetch the model list. Any provider can be removed (Remove Provider… at the bottom of its settings); OpenRouter, Ollama and the others come back from **Add Provider…**.
 - **Commands** — edit the system prompt and define slash commands.
 - **Shortcuts** — record the global hotkey and every in-panel shortcut (see [Keyboard shortcuts](#keyboard-shortcuts)).

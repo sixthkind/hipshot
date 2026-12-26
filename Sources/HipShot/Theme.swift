@@ -61,6 +61,15 @@ enum AppDefaults {
             ? closeOnDesktopChangeDefault
             : UserDefaults.standard.bool(forKey: closeOnDesktopChangeKey)
     }
+
+    /// Settings › General › Panel: blur the rest of the panel's display while
+    /// it is open, pinned or not (BackdropBlur).
+    static let blurBackgroundKey = "blurBackground"
+    static let blurBackgroundDefault = false
+
+    static var blurBackground: Bool {
+        UserDefaults.standard.object(forKey: blurBackgroundKey) as? Bool ?? blurBackgroundDefault
+    }
 }
 
 /// The text sizes ⌘+ / ⌘− step: one for the chat (transcript and composer), one
