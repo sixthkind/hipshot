@@ -788,6 +788,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.allowsAboveMenuBar = true
         // Resized from the island's own bottom edge instead (resizeHandle).
         panel.setResizable(false)
+        // Pinned to the notch. Leaving out the drag strip isn't enough: the
+        // hidden titlebar, right where the toolbar sits, drags on its own.
+        panel.isMovable = false
         resizeHandle.isHidden = true
         // No system shadow on the island: AppKit derives it from the window's
         // contents and refreshes it lazily, so while the outline springs open
@@ -1033,6 +1036,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.allowsAboveMenuBar = false
         panel.hasShadow = true
         panel.setResizable(true)
+        panel.isMovable = true
         resizeHandle.isHidden = true
         let content = isCompact
             ? compactContentHeight
