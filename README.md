@@ -208,7 +208,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Status
 
-Version 0.2.6 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
+Version 0.2.7 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
 
 ---
 

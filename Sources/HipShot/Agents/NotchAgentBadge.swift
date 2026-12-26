@@ -70,12 +70,15 @@ struct BreathingAgentGlyph: View {
         Image(systemName: kind.symbol)
             .font(.system(size: size, weight: .semibold))
             .foregroundStyle(onBlack ? kind.islandColor : kind.color)
-            .scaleEffect(reduceMotion || breath ? 1 : 0.84)
-            .opacity(reduceMotion || breath ? 1 : 0.7)
+            // Scoped to these two, never `withAnimation` — see WaitingIndicator.pulse.
+            .animation(reduceMotion ? nil : .easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
+                $0.scaleEffect(reduceMotion || breath ? 1 : 0.84)
+                    .opacity(reduceMotion || breath ? 1 : 0.7)
+            }
             .frame(width: size * 1.45, height: size * 1.45)
             .onAppear {
                 guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { breath = true }
+                breath = true
             }
             .help("\(kind.displayName) is working")
     }

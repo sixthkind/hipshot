@@ -815,12 +815,11 @@ private struct BlinkingCaret: View {
         Rectangle()
             .fill(color)
             .frame(width: 1.5, height: 14 * chatScale)
-            .opacity(dimmed ? 0.1 : 1)
-            .onAppear {
-                withAnimation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true)) {
-                    dimmed = true
-                }
+            // Scoped to the opacity, never `withAnimation` — see WaitingIndicator.pulse.
+            .animation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true)) {
+                $0.opacity(dimmed ? 0.1 : 1)
             }
+            .onAppear { dimmed = true }
     }
 }
 

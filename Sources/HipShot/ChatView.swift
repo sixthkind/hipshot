@@ -1069,22 +1069,28 @@ struct ChatView: View {
         return .opacity.combined(with: .move(edge: .bottom))
     }
 
-    /// Disengage following only on an actual upward scroll (offset decrease) —
-    /// content growth also increases the bottom distance, and reacting to that
-    /// would break following on every big streamed chunk. Re-engage within 40pt
-    /// of the bottom. State writes happen only on transitions.
+    /// Disengage following on ANY upward scroll (offset decrease) — content
+    /// growth also increases the bottom distance, and reacting to that would
+    /// break following on every big streamed chunk; a shrinking transcript
+    /// lowers the offset by itself, so that doesn't count either. Re-engage at
+    /// the bottom, or within 40pt of it while moving DOWN: re-engaging there on
+    /// the way up let the next streamed tick undo every scroll slower than 40pt
+    /// per tick. State writes happen only on transitions.
     @ViewBuilder
     private func trackingBottomPin(_ content: some View) -> some View {
         if #available(macOS 15.0, *) {
             content.onScrollGeometryChange(for: ScrollPin.self, of: { geometry in
                 ScrollPin(
                     offset: geometry.contentOffset.y.rounded(),
+                    contentHeight: geometry.contentSize.height.rounded(),
                     bottomDistance: (geometry.contentSize.height - geometry.containerSize.height - geometry.contentOffset.y).rounded()
                 )
             }, action: { old, new in
-                if new.bottomDistance <= 40 {
+                let movedUp = new.offset < old.offset && new.contentHeight >= old.contentHeight
+                let movedDown = new.offset > old.offset
+                if new.bottomDistance <= 2 || (movedDown && new.bottomDistance <= 40) {
                     if !pinnedToBottom { pinnedToBottom = true }
-                } else if new.offset < old.offset - 4 {
+                } else if movedUp {
                     if pinnedToBottom { pinnedToBottom = false }
                 }
             })
@@ -1127,6 +1133,7 @@ struct ChatView: View {
 
     private struct ScrollPin: Equatable {
         var offset: CGFloat
+        var contentHeight: CGFloat
         var bottomDistance: CGFloat
     }
 }
@@ -1574,13 +1581,13 @@ struct WaitingIndicator: View {
                 Circle()
                     .fill(Theme.color(accentHex))
                     .frame(width: 7, height: 7)
-                    .opacity(pulsing ? 0.25 : 1)
+                    .animation(Self.pulse) { $0.opacity(pulsing ? 0.25 : 1) }
                 Text(thinking ? "Thinking" : status)
                     .font(.system(size: 13 * chatScale))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .opacity(pulsing ? 0.55 : 1)
+                    .animation(Self.pulse) { $0.opacity(pulsing ? 0.55 : 1) }
                 ElapsedLabel(since: startedAt)
                     .fixedSize()
                 if thinking {
@@ -1622,12 +1629,14 @@ struct WaitingIndicator: View {
         }
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
-                pulsing = true
-            }
-        }
+        .onAppear { pulsing = true }
     }
+
+    /// Scoped to the opacities above, never `withAnimation`: a repeating
+    /// transaction also animates any layout change that lands in it, and a
+    /// transcript height caught that way oscillates forever. The scroll view is
+    /// shared by every chat, so scrolling stays broken until relaunch.
+    private static let pulse = Animation.easeInOut(duration: 0.8).repeatForever(autoreverses: true)
 
     private var thinking: Bool {
         !(reasoning ?? "").isEmpty
