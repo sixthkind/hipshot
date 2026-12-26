@@ -135,6 +135,7 @@ Defaults are below, grouped as in Settings › Shortcuts, where all of them exce
 | ⌘P | pin the panel on top |
 | ⌘F | expand the panel to a large part of the screen, and back (a bigger window, not macOS full screen; the choice is remembered until you turn it off) |
 | ⌘+ / ⌘− | bigger / smaller text (chat and terminal sizes are kept separately; the chat's is also in Settings › General) |
+| ⇧⌘B | turn the background blur on / off |
 | Esc | hide the panel |
 | ⌘, | Settings |
 
@@ -208,7 +209,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Status
 
-Version 0.2.7 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
+Version 0.2.8 — built for personal use and shared as-is. Out of scope by design: model-controlled code execution, arbitrary tool plugins, voice, multi-window.
 
 ---
 

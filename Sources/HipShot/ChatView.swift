@@ -713,6 +713,9 @@ struct ChatView: View {
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
+                    // Rows only: outside the ScrollView it would animate scrolls
+                    // too (see scrollToBottom).
+                    .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.18), value: store.messages.count)
                     // Room for the pills the transcript scrolls under. Notch
                     // style has them in the band above.
                     .padding(.top, notchStyle ? 12 : 56)
@@ -788,21 +791,16 @@ struct ChatView: View {
                 }
             }
             .animation(.easeOut(duration: 0.15), value: showNewMessagesPill)
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.18), value: store.messages.count)
-            // Text ticks arrive many times per second while streaming: the
-            // follow-scroll must NOT be animated, or each tick restarts an
-            // animation and layout never goes idle (this froze the app).
-            // Animate only on new rows.
             .onChange(of: store.messages.last?.text) { _, _ in
                 if pinnedToBottom {
-                    proxy.scrollTo("bottom", anchor: .bottom)
+                    scrollToBottom(proxy)
                 } else {
                     showNewMessagesPill = true
                 }
             }
             .onChange(of: store.messages.count) { _, _ in
                 if pinnedToBottom {
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    scrollToBottom(proxy)
                 } else {
                     showNewMessagesPill = true
                 }
@@ -811,7 +809,7 @@ struct ChatView: View {
             // stays at the end.
             .onChange(of: chatFontSize) { _, _ in
                 guard pinnedToBottom else { return }
-                DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                DispatchQueue.main.async { scrollToBottom(proxy) }
             }
             .onChange(of: pinnedToBottom) { _, pinned in
                 if pinned { showNewMessagesPill = false }
@@ -823,18 +821,18 @@ struct ChatView: View {
             .onChange(of: store.sendTick) { _, _ in
                 pinnedToBottom = true
                 showNewMessagesPill = false
-                DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                DispatchQueue.main.async { scrollToBottom(proxy) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    scrollToBottom(proxy)
                 }
             }
             // Pre-scroll a restored transcript to the bottom while it is still
             // invisible, so the reveal shows the end of the conversation with no
             // visible scroll jump (5d). onAppear covers the empty→loaded case
             // (this subtree is new); onChange covers replacing an open chat.
-            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+            .onAppear { scrollToBottom(proxy) }
             .onChange(of: store.restoreTick) { _, _ in
-                proxy.scrollTo("bottom", anchor: .bottom)
+                scrollToBottom(proxy)
             }
         }
     }
@@ -909,7 +907,7 @@ struct ChatView: View {
         guard let hit,
               let message = store.messages.first(where: { $0.id == hit.messageID }),
               message.role == .activity || message.role == .error else { return }
-        proxy.scrollTo(hit.messageID, anchor: .center)
+        Self.withoutAnimation { proxy.scrollTo(hit.messageID, anchor: .center) }
     }
 
     private func findBar(matchCount: Int) -> some View {
@@ -1099,11 +1097,25 @@ struct ChatView: View {
         }
     }
 
+    /// Every transcript scroll is a jump, never animated. An animated one runs
+    /// on AppKit's NSScrollAnimationHelper, which was sampled in a locked-up
+    /// app still running long after its scroll, rewriting the position every
+    /// frame. All chats share this scroll view, so only a relaunch cleared it.
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        Self.withoutAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+    }
+
+    private static func withoutAnimation(_ body: () -> Void) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction, body)
+    }
+
     private func newMessagesPill(_ proxy: ScrollViewProxy) -> some View {
         let dark = scheme == .dark
         return Button {
             showNewMessagesPill = false
-            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
+            scrollToBottom(proxy)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.down")

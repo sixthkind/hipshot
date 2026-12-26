@@ -395,6 +395,13 @@ final class PanelController: NSObject, NSWindowDelegate {
                 }
                 // No focusBump: resizing leaves focus where it is.
                 return true
+            case .toggleBlur:
+                // Reduce Transparency forces it off, as in Settings.
+                guard !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else { return false }
+                // The defaults observer applies it (updateBackdrop).
+                UserDefaults.standard.set(!AppDefaults.blurBackground, forKey: AppDefaults.blurBackgroundKey)
+                // No focusBump: focus stays where it is.
+                return true
             case .editPrompt, .retry:
                 // Same gate as the buttons (they ride the last row), and not
                 // mid-reply: the keys then fall through as if unbound.

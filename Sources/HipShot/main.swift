@@ -4003,6 +4003,9 @@ if CommandLine.arguments.contains("--smoke-defaults") {
         if let e = event(3, "f", cmd), AppShortcut.expand.current == AppShortcut.expand.defaultShortcut {
             check("panel routes ⌘F to expand", FloatingPanel.shortcut(for: e) == .toggleLarge)
         }
+        if let e = event(11, "B", [.command, .shift]), AppShortcut.toggleBlur.current == AppShortcut.toggleBlur.defaultShortcut {
+            check("panel routes ⇧⌘B to the background blur", FloatingPanel.shortcut(for: e) == .toggleBlur)
+        }
         if let e = event(3, "F", [.command, .shift]) {
             check("⇧⌘F is not taken by the panel (find handles it)", FloatingPanel.shortcut(for: e) == nil)
         }

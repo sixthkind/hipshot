@@ -15,6 +15,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
     case newTab, closeTab, nextProject, toggleTerminal, toggleAgents, previousTab, nextTab
     case selector
     case biggerText, smallerText
+    case toggleBlur
     case copyResponse, editPrompt, retry
 
     var id: String { rawValue }
@@ -42,6 +43,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .selector: return .init(.m, modifiers: cmd)
         case .biggerText: return .init(.equal, modifiers: cmd)
         case .smallerText: return .init(.minus, modifiers: cmd)
+        case .toggleBlur: return .init(.b, modifiers: [.command, .shift])
         // The latest reply's action buttons. ⌘C only copies the reply when
         // nothing is selected; with a selection it is the ordinary Copy.
         case .copyResponse: return .init(.c, modifiers: cmd)
@@ -102,6 +104,7 @@ enum AppShortcut: String, CaseIterable, Identifiable {
         case .selector: "Model / project selector"
         case .biggerText: "Bigger text"
         case .smallerText: "Smaller text"
+        case .toggleBlur: "Blur background on / off"
         case .copyResponse: "Copy last response (nothing selected)"
         case .editPrompt: "Edit last prompt"
         case .retry: "Retry last response"

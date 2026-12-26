@@ -1432,7 +1432,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                ForEach([AppShortcut.newChat, .selector, .pin, .expand, .biggerText, .smallerText]) { item in
+                ForEach([AppShortcut.newChat, .selector, .pin, .expand, .biggerText, .smallerText, .toggleBlur]) { item in
                     ShortcutRecorder(item: item)
                 }
             } header: {
